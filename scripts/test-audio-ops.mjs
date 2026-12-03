@@ -15,8 +15,10 @@ import {
   isImageExt, IMAGE_EXTS, SLIDESHOW_WIDTHS, MAX_EXTRACT_FRAMES,
   safeChunkSeconds, chunkPlan, chunkStrategy, chunkName, buildChunkSegments,
   buildVideoChunk, CHUNK_MIN_SECONDS, CHUNK_MAX_FILES, CHUNK_COPY_AUDIO,
+  isAudioOutExt, explainMediaError, withVideoDropped,
 } from '../src/audio/ops.js';
-import { isWasmTrapError } from '../src/converters/media.js';
+import { isWasmTrapError, getFFmpegArgs } from '../src/converters/media.js';
+import { getFormatInfo, AUDIO_OUTPUT_EXTS, OUTPUT_MIME_TYPES } from '../src/converters/registry.js';
 import { computePeaks, computePeaksFromPcm, frameSnap, formatTime, timeAtX, xAtTime } from '../src/audio/waveform.js';
 
 let pass = 0;
@@ -353,6 +355,65 @@ check('flac codec', has(codecArgs('flac'), '-c:a', 'flac'));
   check('registry: gif tool needs a gif', !!tGif && tGif.needsGif === true);
   check('registry: slideshow needs 2 images', !!tSlide && tSlide.needsImages === 2);
   check('registry: frame cap is sane', MAX_EXTRACT_FRAMES === 12);
+}
+
+// --- speed on audio, extract gating, and video -> audio conversion ---
+{
+  // Extract no longer requires a picture track: an audio-only MP4 still has
+  // audio to pull out, and gating on "has picture" made the tool unusable for
+  // exactly the files people want audio from.
+  const tExtract = TOOLS.find((t) => t.id === 'extract');
+  check('extract: not gated on a picture track', !!tExtract && !tExtract.needsVideo);
+  const tMute = TOOLS.find((t) => t.id === 'vmute');
+  const tRot = TOOLS.find((t) => t.id === 'vrotate');
+  const tComp = TOOLS.find((t) => t.id === 'vcompress');
+  check('video-only tools stay gated', [tMute, tRot, tComp].every((t) => t && t.needsVideo === true));
+  const tVSpeed = TOOLS.find((t) => t.id === 'vspeed');
+  check('speed: adaptive, not hard-gated to video', !!tVSpeed && !tVSpeed.needsVideo);
+
+  check('audio-out: recognises every audio container',
+    ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac'].every(isAudioOutExt));
+  check('audio-out: video containers are not audio',
+    !isAudioOutExt('mp4') && !isAudioOutExt('webm') && !isAudioOutExt('gif') && !isAudioOutExt(''));
+
+  // -vn must sit BEFORE the output path; after it FFmpeg ignores the option.
+  const dropped = withVideoDropped(['-i', 'in.mp4', '-af', 'atempo=1.5', '-c:a', 'libmp3lame', '-y', 'out.mp3']);
+  check('audio-out: -vn is placed before the output file',
+    dropped[dropped.length - 1] === 'out.mp3' && dropped.indexOf('-vn') === dropped.length - 2 && dropped.includes('-af'));
+  check('audio-out: -vn insertion is idempotent',
+    withVideoDropped(dropped).filter((a) => a === '-vn').length === 1);
+  check('audio-out: empty args stay empty', withVideoDropped([]).length === 0);
+
+  const noAudio = explainMediaError("Stream map '0:a:0' matches no streams.");
+  check('errors: a missing audio track gets friendly advice', !!noAudio && /no audio track/i.test(noAudio), String(noAudio));
+  check('errors: unrelated failures are left alone', explainMediaError('Conversion failed: something else') === null);
+
+  // Change Speed on an audio file uses atempo, never the video filter chain.
+  const sp = buildSpeed({ inName: 'in.mp3', outName: 'out.mp3', rate: 1.5, outExt: 'mp3' });
+  check('speed: audio input uses atempo + mp3', has(sp, '-af', 'atempo=1.5', 'libmp3lame') && !sp.includes('-vf'));
+  const spWav = buildSpeed({ inName: 'in.mp3', outName: 'out.wav', rate: 2, outExt: 'wav' });
+  check('speed: audio output follows the chosen format', spWav.includes('pcm_s16le'));
+
+  // Convert tab: an audio target from a video drops the picture stream.
+  const mp3Args = getFFmpegArgs('mp4', 'mp3');
+  check('convert: mp4 -> mp3 drops video', mp3Args.includes('-vn') && mp3Args.includes('libmp3lame'));
+  const m4aArgs = getFFmpegArgs('mov', 'm4a');
+  check('convert: m4a target encodes aac', m4aArgs.includes('-vn') && m4aArgs.includes('aac'));
+  const wavArgs = getFFmpegArgs('webm', 'wav');
+  check('convert: webm -> wav drops video', wavArgs[0] === '-vn' && wavArgs.includes('pcm_s16le'));
+  const mp4Args = getFFmpegArgs('mp4', 'mp4');
+  check('convert: video targets keep the picture', !mp4Args.includes('-vn') && mp4Args.includes('libx264'));
+
+  const mp4 = getFormatInfo('mp4');
+  check('convert: mp4 offers audio-only targets',
+    !!mp4 && ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].every((e) => mp4.outputs.includes(e)));
+  check('convert: webm offers audio-only targets', !!getFormatInfo('webm') && getFormatInfo('webm').outputs.includes('mp3'));
+  check('convert: video targets still listed', !!mp4 && mp4.outputs.includes('webm') && mp4.outputs.includes('gif'));
+  check('convert: audio inputs do not list video targets', !getFormatInfo('mp3').outputs.includes('mp4'));
+  check('convert: AUDIO_OUTPUT_EXTS is the advertised set',
+    AUDIO_OUTPUT_EXTS.length === 6 && AUDIO_OUTPUT_EXTS.includes('m4a') && !AUDIO_OUTPUT_EXTS.includes('gif'));
+  check('convert: m4a has a MIME type', OUTPUT_MIME_TYPES.m4a === 'audio/mp4');
+  check('convert: no duplicate outputs', new Set(mp4.outputs).size === mp4.outputs.length);
 }
 
 // --- compact rail labels (phones) ---

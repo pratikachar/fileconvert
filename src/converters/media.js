@@ -329,14 +329,16 @@ export async function runFFmpegSeries({
 }
 
 /**
- * Get FFmpeg output arguments for a given output extension
+ * Get FFmpeg output arguments for a given output extension.
+ * Exported so the Convert tab's argument building is Node-testable.
  */
-function getFFmpegArgs(inputExt, outputExt) {
+export function getFFmpegArgs(inputExt, outputExt) {
   const audioCodecs = {
     mp3: ['-c:a', 'libmp3lame', '-b:a', '192k'],
     wav: ['-c:a', 'pcm_s16le'],
     ogg: ['-c:a', 'libvorbis', '-b:a', '192k'],
     aac: ['-c:a', 'aac', '-b:a', '192k'],
+    m4a: ['-c:a', 'aac', '-b:a', '192k'],
     flac: ['-c:a', 'flac'],
     opus: ['-c:a', 'libopus', '-b:a', '128k'],
   };
@@ -349,9 +351,11 @@ function getFFmpegArgs(inputExt, outputExt) {
     gif: ['-f', 'gif', '-vf', 'fps=10'],
   };
 
-  // Audio output
+  // Audio output: `-vn` drops the picture, so a video input becomes its
+  // soundtrack (MP4 -> MP3). Without it FFmpeg selects the video stream too
+  // and the audio muxer refuses it. Harmless for audio inputs.
   if (audioCodecs[outputExt]) {
-    return audioCodecs[outputExt];
+    return ['-vn', ...audioCodecs[outputExt]];
   }
 
   // Video output
@@ -407,6 +411,10 @@ export async function convertMedia(file, outputExt, options = {}) {
   } catch (err) {
     noteFFmpegCrash(err);
     const tail = ffmpegTail();
+    const detail = `${tail} ${(err && err.message) || ''}`;
+    if (/matches no streams|does not contain any stream|Stream map .*0:a/i.test(detail)) {
+      throw new Error('This video has no audio track, so there is nothing to extract. Pick a video format instead.');
+    }
     throw new Error(`Conversion failed${tail ? ' - ' + tail : ''}: ${err.message}. The format combination may not be supported.`);
   } finally {
     progressSink = prevSink;

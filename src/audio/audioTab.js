@@ -119,9 +119,11 @@ function chunkVideoOut() {
 }
 
 /** Tools that always write a video container (so the shared output select
- *  offers containers and the bitrate group is hidden). */
+ *  offers containers and the bitrate group is hidden). Change Speed is
+ *  adaptive: it writes a container for a real video, audio for an audio file. */
 function isVideoToolOut() {
-  return vtrimVideoOut() || chunkVideoOut() || ['vmute', 'vrotate', 'vspeed', 'vcompress', 'vgif', 'vslideshow', 'vreplace', 'vframes'].includes(state.tool);
+  if (state.tool === 'vspeed') return hasVideoTrack(activeFile());
+  return vtrimVideoOut() || chunkVideoOut() || ['vmute', 'vrotate', 'vcompress', 'vgif', 'vslideshow', 'vreplace', 'vframes'].includes(state.tool);
 }
 
 /**
@@ -414,13 +416,26 @@ function probeVideoTrack(file) {
       try { if (url) URL.revokeObjectURL(url); } catch { /* ignore */ }
       resolve(val);
     };
-    timer = setTimeout(() => finish(null), 5000);
+    timer = setTimeout(() => finish(null), 6000);
     try {
       url = URL.createObjectURL(file);
       const v = document.createElement('video');
-      v.preload = 'metadata';
+      // Some containers (HEVC phone clips, fragmented MP4s) report 0x0 at
+      // `loadedmetadata` and only expose the size once a frame is ready. Only
+      // `loadeddata` with a still-0x0 size really means "no picture track",
+      // otherwise video tools would be disabled for perfectly good videos.
+      v.preload = 'auto';
       v.muted = true;
-      v.onloadedmetadata = () => finish(!!(v.videoWidth && v.videoHeight));
+      const check = () => {
+        if (v.videoWidth && v.videoHeight) finish(true);
+      };
+      v.onloadedmetadata = check;
+      v.onresize = check;
+      v.oncanplay = check;
+      v.onloadeddata = () => {
+        check();
+        if (!done) setTimeout(() => finish(false), 200);
+      };
       v.onerror = () => finish(null); // unreadable here: fall back to the extension
       v.src = url;
     } catch {
@@ -536,7 +551,11 @@ function addFiles(list) {
       live.hasVideo = has;
       renderFileList();
       renderTools();
-      if (state.activeId === live.id) renderPanel();
+      if (state.activeId === live.id) {
+        // Change Speed swaps its output list based on this answer.
+        updateOutExtOptions();
+        renderPanel();
+      }
     });
   }
 
@@ -1233,8 +1252,10 @@ function renderPanel() {
   }
 
   if (t === 'extract') {
-    el.innerHTML = `
-      <p class="field-hint">Pulls the audio track out of <b>${escapeHtml(item ? item.name : '')}</b> and saves it as your chosen audio format. The video is discarded.</p>`;
+    const noPicture = !hasVideoTrack(item);
+    el.innerHTML = noPicture
+      ? `<p class="field-hint">Pulls the audio out of <b>${escapeHtml(item ? item.name : '')}</b>. This file has no picture track, so it is already audio - Extract simply re-encodes it to your chosen format.</p>`
+      : `<p class="field-hint">Pulls the audio track out of <b>${escapeHtml(item ? item.name : '')}</b> and saves it as your chosen audio format. The video is discarded.</p>`;
     return;
   }
 
@@ -1597,13 +1618,17 @@ function renderPanel() {
   }
 
   if (t === 'vspeed') {
-    el.innerHTML = `
+    const withPicture = hasVideoTrack(item);
+    const rates = [0.25, 0.5, 0.75, 1.25, 1.5, 2, 3, 4]
+      .map((r) => `<option value="${r}">${r}x</option>`).join('');
+    el.innerHTML = withPicture ? `
       <label class="control-label" for="ao-vsp-rate">Playback speed</label>
-      <select id="ao-vsp-rate" class="form-select">
-        ${[0.25, 0.5, 0.75, 1.25, 1.5, 2, 3, 4].map((r) => `<option value="${r}">${r}x</option>`).join('')}
-      </select>
+      <select id="ao-vsp-rate" class="form-select">${rates}</select>
       <label class="control-inline"><input type="checkbox" id="ao-vsp-audio" checked /> Adjust audio to match</label>
-      <p class="field-hint">Re-encodes. Pick the option below to mute or leave the original audio.</p>`;
+      <p class="field-hint">Re-encodes. Pick the option below to mute or leave the original audio.</p>` : `
+      <label class="control-label" for="ao-vsp-rate">Playback speed</label>
+      <select id="ao-vsp-rate" class="form-select">${rates}</select>
+      <p class="field-hint">This is an audio file, so the output stays audio and only the tempo changes - the pitch is preserved. Use <b>Speed &amp; Pitch</b> if you want to shift the pitch too.</p>`;
     $('ao-vsp-rate').value = '1.25';
     return;
   }
@@ -2091,7 +2116,10 @@ async function runTool() {
         args = ops.buildVideoRotate({ inName, outName, mode: o.mode, outExt });
       } else if (state.tool === 'vspeed') {
         downloadName = base + '-' + o.rate + 'x.' + outExt;
-        args = ops.buildVideoSpeed({ inName, outName, speed: o.adjustAudio ? o.rate : o.rate, outExt });
+        // Audio files keep an audio output (atempo, no picture stream to scale).
+        args = hasVideoTrack(item)
+          ? ops.buildVideoSpeed({ inName, outName, speed: o.rate, outExt })
+          : ops.buildSpeed({ inName, outName, rate: o.rate, outExt, bitrate: br });
       } else if (state.tool === 'vcompress') {
         downloadName = base + '-compressed.' + outExt;
         args = ops.buildVideoCompress({ inName, outName, target: o.target, crf: o.crf });
@@ -2350,6 +2378,15 @@ async function runTool() {
       }
     }
 
+    // An audio target from a video source must drop the picture stream:
+    // otherwise FFmpeg selects the video too and the audio muxer aborts with
+    // "Could not find tag for codec h264". `-vn` has to land BEFORE the output
+    // path or FFmpeg treats it as a trailing option and ignores it. Tools that
+    // already map audio explicitly (extract/denoise/cut) are left untouched.
+    if (item.isVideo && ops.isAudioOutExt(outExt) && args.length) {
+      args = ops.withVideoDropped(args);
+    }
+
     let res = precomputedRes;
     if (!res) {
       const [r] = await runFFmpeg({
@@ -2371,7 +2408,9 @@ async function runTool() {
   } catch (err) {
     if (liveRunId !== myRun) return; // cancelled - cancelAudioRun already reported
     console.error('Audio tool failed:', err);
-    const msg = String((err && err.message) || err);
+    const raw = String((err && err.message) || err);
+    const friendly = ops.explainMediaError(raw);
+    const msg = friendly || raw;
     showRunError(msg);
     toast(msg.slice(0, 180));
     progress.classList.add('hidden');

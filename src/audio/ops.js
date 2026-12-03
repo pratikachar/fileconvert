@@ -69,6 +69,45 @@ export function canLosslessTrim(inExt, outExt) {
   return inExt === outExt && ['mp3', 'aac', 'm4a', 'wav'].includes(outExt);
 }
 
+/**
+ * True when `ext` names an audio-only output. Used to drop the picture stream
+ * when a video is turned into audio (speed, normalize, extract, Convert tab...):
+ * without `-vn` FFmpeg picks the video stream too and the audio muxer aborts.
+ */
+export function isAudioOutExt(ext) {
+  return AUDIO_OUT_FORMATS.some((f) => f.ext === String(ext || '').toLowerCase());
+}
+
+/**
+ * Insert `-vn` just before the output filename. FFmpeg only honours output
+ * options placed before the file they apply to: appending `-vn` after the
+ * output path makes it a trailing option that is *ignored*, so the picture
+ * stream would still be selected and the audio muxer aborts. Idempotent.
+ * Pure + Node-testable.
+ */
+export function withVideoDropped(args) {
+  const out = Array.from(args || []);
+  if (!out.length || out.includes('-vn')) return out;
+  out.splice(out.length - 1, 0, '-vn');
+  return out;
+}
+
+/**
+ * Turn a raw FFmpeg failure into advice the user can act on, or null when the
+ * message is not one we recognise. Pure + Node-testable.
+ *
+ * The pinned core answers "Stream map '0:a:0' matches no streams" (or
+ * "Output file #0 does not contain any stream") when the source has no audio
+ * track - the most common way Extract Audio fails on a real phone video.
+ */
+export function explainMediaError(message) {
+  const m = String(message || '');
+  if (/matches no streams|does not contain any stream|Stream map .*0:a/i.test(m)) {
+    return 'This file has no audio track to extract. Load a video with sound, or use one of the video tools instead.';
+  }
+  return null;
+}
+
 /** Video containers offered as *outputs* by the video tools. */
 export const VIDEO_OUT_FORMATS = [
   { ext: 'mp4', label: 'MP4 (H.264/AAC)' },
@@ -658,7 +697,7 @@ export const TOOLS = [
   { id: 'fade', label: '🌗 Fade', short: '🌗 Fade' },
   { id: 'normalize', label: '🔊 Normalize', short: '🔊 Norm' },
   { id: 'speed', label: '⏩ Speed & Pitch', short: '⏩ Speed' },
-  { id: 'extract', label: '🎬 Extract Audio', short: '🎬 Extract', needsVideo: true },
+  { id: 'extract', label: '🎬 Extract Audio', short: '🎬 Extract' },
   { id: 'silence', label: '🤫 Silence Trim', short: '🤫 Silence' },
   { id: 'denoise', label: '🔇 Noise Cleanup', short: '🔇 Denoise' },
   { id: 'reverse', label: '⏪ Reverse', short: '⏪ Rev' },
@@ -669,10 +708,10 @@ export const TOOLS = [
   { id: 'screen', label: '🎥 Screen Record', short: '🎥 Screen' },
   { id: 'split', label: '✂️ Split on silence', short: '✂️ Split' },
   { id: 'chunk', label: '🧩 Split into chunks', short: '🧩 Chunks' },
-  { id: 'vmute', label: '🔇 Mute audio', short: '🔇 Mute' },
-  { id: 'vrotate', label: '🔄 Rotate/Flip', short: '🔄 Rotate' },
+  { id: 'vmute', label: '🔇 Mute audio', short: '🔇 Mute', needsVideo: true },
+  { id: 'vrotate', label: '🔄 Rotate/Flip', short: '🔄 Rotate', needsVideo: true },
   { id: 'vspeed', label: '⚡ Change speed', short: '⚡ V-Speed' },
-  { id: 'vcompress', label: '📱 Compress (WhatsApp)', short: '📱 Shrink' },
+  { id: 'vcompress', label: '📱 Compress (WhatsApp)', short: '📱 Shrink', needsVideo: true },
   { id: 'vframes', label: '🖼 Extract Frames', short: '🖼 Frames', needsVideo: true },
   { id: 'vgif', label: '🎞 GIF \u2192 Video', short: '🎞 GIF', needsGif: true },
   { id: 'vslideshow', label: '🎞 Images \u2192 Slideshow', short: '🎞 Slides', needsImages: 2 },

@@ -11,6 +11,13 @@ export const CATEGORIES = {
 };
 
 /**
+ * Audio-only targets that a video input can be converted to. The converter
+ * drops the picture stream (`-vn`) and re-encodes just the soundtrack, which
+ * is how an MP4 becomes an MP3. Also drives the grouped output dropdown.
+ */
+export const AUDIO_OUTPUT_EXTS = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'];
+
+/**
  * Registry of supported input formats.
  * Each key is a file extension (without dot).
  * - category: which converter group to use
@@ -41,12 +48,14 @@ export const FORMAT_REGISTRY = {
   wma:  { category: 'audio', mimeType: 'audio/x-ms-wma', outputs: ['mp3', 'wav', 'ogg', 'aac', 'flac', 'opus'], qualityAdjustable: false },
 
   // --- Video (FFmpeg.wasm) ---
-  mp4:  { category: 'video', mimeType: 'video/mp4',     outputs: ['webm', 'avi', 'mkv', 'gif'], qualityAdjustable: false },
-  webm: { category: 'video', mimeType: 'video/webm',    outputs: ['mp4', 'avi', 'mkv', 'gif'], qualityAdjustable: false },
-  avi:  { category: 'video', mimeType: 'video/x-msvideo', outputs: ['mp4', 'webm', 'mkv', 'gif'], qualityAdjustable: false },
-  mkv:  { category: 'video', mimeType: 'video/x-matroska', outputs: ['mp4', 'webm', 'avi', 'gif'], qualityAdjustable: false },
-  mov:  { category: 'video', mimeType: 'video/quicktime', outputs: ['mp4', 'webm', 'avi', 'mkv', 'gif'], qualityAdjustable: false },
-  flv:  { category: 'video', mimeType: 'video/x-flv',   outputs: ['mp4', 'webm', 'avi', 'mkv', 'gif'], qualityAdjustable: false },
+  // Video inputs also offer audio-only targets: picking MP3/WAV/M4A/... turns
+  // the clip into its soundtrack (the picture is dropped by the converter).
+  mp4:  { category: 'video', mimeType: 'video/mp4',     outputs: ['webm', 'avi', 'mkv', 'gif', ...AUDIO_OUTPUT_EXTS], qualityAdjustable: false },
+  webm: { category: 'video', mimeType: 'video/webm',    outputs: ['mp4', 'avi', 'mkv', 'gif', ...AUDIO_OUTPUT_EXTS], qualityAdjustable: false },
+  avi:  { category: 'video', mimeType: 'video/x-msvideo', outputs: ['mp4', 'webm', 'mkv', 'gif', ...AUDIO_OUTPUT_EXTS], qualityAdjustable: false },
+  mkv:  { category: 'video', mimeType: 'video/x-matroska', outputs: ['mp4', 'webm', 'avi', 'gif', ...AUDIO_OUTPUT_EXTS], qualityAdjustable: false },
+  mov:  { category: 'video', mimeType: 'video/quicktime', outputs: ['mp4', 'webm', 'avi', 'mkv', 'gif', ...AUDIO_OUTPUT_EXTS], qualityAdjustable: false },
+  flv:  { category: 'video', mimeType: 'video/x-flv',   outputs: ['mp4', 'webm', 'avi', 'mkv', 'gif', ...AUDIO_OUTPUT_EXTS], qualityAdjustable: false },
 
   // --- Documents (Pure JS) ---
   csv:  { category: 'document', mimeType: 'text/csv',        outputs: ['json', 'yaml', 'xml', 'txt'], qualityAdjustable: false },
@@ -75,6 +84,7 @@ export const OUTPUT_MIME_TYPES = {
   aac: 'audio/aac',
   flac: 'audio/flac',
   opus: 'audio/opus',
+  m4a: 'audio/mp4',
   // Video
   mp4: 'video/mp4',
   webm: 'video/webm',
@@ -124,3 +134,4 @@ export function formatFileSize(bytes) {
 export function getSupportedAccept() {
   return 'image/*,audio/*,video/*,.csv,.json,.yaml,.yml,.xml,.md,.txt';
 }
+

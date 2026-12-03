@@ -6,6 +6,7 @@
 import {
   FORMAT_REGISTRY,
   CATEGORIES,
+  AUDIO_OUTPUT_EXTS,
   getExtension,
   getFormatInfo,
   formatFileSize,
@@ -279,12 +280,34 @@ async function renderRecent() {
 function populateOutputFormats(outputs, currentExt) {
   outputFormat.innerHTML = '<option value="">Select format...</option>';
 
-  outputs.forEach((ext) => {
-    const opt = document.createElement('option');
-    opt.value = ext;
-    opt.textContent = `.${ext.toUpperCase()}`;
-    outputFormat.appendChild(opt);
-  });
+  const addOptions = (parent, list) => {
+    list.forEach((ext) => {
+      const opt = document.createElement('option');
+      opt.value = ext;
+      opt.textContent = `.${ext.toUpperCase()}`;
+      parent.appendChild(opt);
+    });
+  };
+
+  const audioTargets = outputs.filter((ext) => AUDIO_OUTPUT_EXTS.includes(ext));
+  const pictureTargets = outputs.filter((ext) => !AUDIO_OUTPUT_EXTS.includes(ext));
+
+  // A video input can become another video OR just its soundtrack. Grouping
+  // keeps "MP3" from reading like one more video container, and makes the
+  // extract-audio path obvious.
+  if (audioTargets.length && pictureTargets.length) {
+    const videoGroup = document.createElement('optgroup');
+    videoGroup.label = 'Video';
+    addOptions(videoGroup, pictureTargets);
+    outputFormat.appendChild(videoGroup);
+
+    const audioGroup = document.createElement('optgroup');
+    audioGroup.label = 'Audio only (extract soundtrack)';
+    addOptions(audioGroup, audioTargets);
+    outputFormat.appendChild(audioGroup);
+  } else {
+    addOptions(outputFormat, outputs);
+  }
 
   if (outputs.length === 1) {
     outputFormat.value = outputs[0];
