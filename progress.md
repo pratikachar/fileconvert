@@ -560,3 +560,8 @@ Five earlier attempts failed and were removed. Root cause found this time, and i
 - Convert tab: `AUDIO_OUTPUT_EXTS` added to the registry (mp3/wav/m4a/aac/ogg/flac) and appended to every video input's outputs; `getFFmpegArgs` now emits `-vn` for audio targets and supports m4a; `populateOutputFormats` groups a video's targets as "Video" and "Audio only (extract soundtrack)"; `OUTPUT_MIME_TYPES.m4a` added; a video with no audio track gets a friendly conversion error. Verified: holiday.mp4 -> holiday.mp3 (ID3 magic, 2.368 s, peak 0.119), grouped dropdown shows 4 video + 6 audio targets, MP3 input still offers no video targets.
 - Tests: `test-audio-ops` 236/236 (new: audio-out detection, `-vn` placement/idempotence, extract/speed gating, Convert args + registry + MIME); ocr 35, daily 49, pdftools 99, ai-jpeg 34, palette 11, texttools 52, magic 9 all green; build green; browser E2E 0 page errors.
 - Files: src/audio/ops.js, src/audio/audioTab.js, src/converters/registry.js, src/converters/media.js, src/main.js, scripts/test-audio-ops.mjs.
+
+## ADD: 1.75x in Change Speed
+- `Change speed` now offers 1.75x alongside 0.25 / 0.5 / 0.75 / 1.25 / 1.5 / 2 / 3 / 4, for both audio and video sources (the rate is shared by the `atempo` and `setpts` paths).
+- Verified in the browser: a 3.5 s WAV at 1.75x produced `tone-1.75x.mp3` at exactly 2.000 s with the audio output list intact, 0 page errors.
+- Files: src/audio/audioTab.js.

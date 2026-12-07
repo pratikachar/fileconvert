@@ -1619,7 +1619,7 @@ function renderPanel() {
 
   if (t === 'vspeed') {
     const withPicture = hasVideoTrack(item);
-    const rates = [0.25, 0.5, 0.75, 1.25, 1.5, 2, 3, 4]
+    const rates = [0.25, 0.5, 0.75, 1.25, 1.5, 1.75, 2, 3, 4]
       .map((r) => `<option value="${r}">${r}x</option>`).join('');
     el.innerHTML = withPicture ? `
       <label class="control-label" for="ao-vsp-rate">Playback speed</label>
