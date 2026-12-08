@@ -39,14 +39,20 @@ export default defineConfig({
   },
   plugins: [
     {
-      name: 'ort-wasm-strip-import-query',
+      name: 'public-wasm-strip-import-query',
       configureServer(server) {
         server.middlewares.use((req, _res, next) => {
-          // onnxruntime-web dynamically imports the .mjs wrapper with a
-          // Vite `?import` query (e.g. /ort/ort-wasm-simd-threaded.mjs?import).
+          // onnxruntime-web dynamically imports the .mjs wrapper with a Vite
+          // `?import` query (e.g. /ort/ort-wasm-simd-threaded.mjs?import).
           // Vite refuses to transform /public files (500). Strip the query so
           // the static file is served as-is; static hosts ignore it in prod.
-          if (req.url && req.url.startsWith('/ort/') && req.url.includes('?import')) {
+          // The Speech worker's phonemizer is a classic /public script loaded
+          // the same way, so it needs the same treatment.
+          if (
+            req.url &&
+            (req.url.startsWith('/ort/') || req.url.startsWith('/tts/')) &&
+            req.url.includes('?import')
+          ) {
             req.url = req.url.replace('?import', '');
           }
           next();

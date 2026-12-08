@@ -20,6 +20,7 @@ import { renderQRCanvas, renderQRSVG } from './generators/qrGenerator.js';
 import { setupImageEditor } from './editors/imageEditor.js';
 import { setupAIMetadataRemover } from './metadataRemover.js';
 import { setupAudioTab } from './audio/audioTab.js';
+import { setupTtsTab } from './tts/ttsTab.js';
 import { setupTextTab } from './texttools/textTab.js';
 import { setupPdfTab } from './pdftools/pdfTab.js';
 import { setupDailyTab } from './daily/dailyTab.js';
@@ -937,6 +938,7 @@ function init() {
   setupImageEditor();
   setupAIMetadataRemover();
   setupAudioTab();
+  setupTtsTab();
   setupTextTab();
   setupPdfTab();
   setupDailyTab();
@@ -989,7 +991,7 @@ async function intakeShared() {
 }
 
 function setupShortcuts() {
-  const order = ['converter', 'icon', 'qr', 'editor', 'ai', 'audio', 'text', 'pdf', 'daily'];
+  const order = ['converter', 'icon', 'qr', 'editor', 'ai', 'audio', 'speech', 'text', 'pdf', 'daily'];
   document.addEventListener('keydown', (e) => {
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;

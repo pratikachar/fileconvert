@@ -4,8 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && vite",
-    "build": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && vite build",
+    "dev": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && node scripts/copy-piper-wasm.mjs && vite",
+    "build": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && node scripts/copy-piper-wasm.mjs && vite build",
     "preview": "vite preview"
   },
   "devDependencies": {
@@ -13,6 +13,7 @@
     "vite": "^8.2.0"
   },
   "dependencies": {
+    "@diffusionstudio/piper-wasm": "^1.0.0",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
     "@imgly/background-removal": "^1.7.0",

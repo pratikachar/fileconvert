@@ -99,6 +99,10 @@
             <span class="tab-icon">🎵</span>
             <span class="tab-label">A/V</span>
           </button>
+          <button class="nav-tab" id="tab-btn-speech" data-tab="speech" role="tab" aria-selected="false" aria-label="Text to Speech" title="Text to Speech">
+            <span class="tab-icon">🗣️</span>
+            <span class="tab-label">Speak</span>
+          </button>
           <button class="nav-tab" id="tab-btn-text" data-tab="text" role="tab" aria-selected="false" aria-label="Text Tools" title="Text Tools">
             <span class="tab-icon">{ }</span>
             <span class="tab-label">TXT</span>
@@ -1005,6 +1009,149 @@
               </div>
               <div id="audio-results" class="audio-results"></div>
               <p class="field-hint">Every tool adds a new file here - your original is never modified.</p>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <!-- TAB: TEXT TO SPEECH -->
+      <div id="tab-content-speech" class="tab-content hidden">
+        <section class="hero">
+          <h1 class="hero-title">
+            Free <span class="gradient-text">Text to Speech</span>
+          </h1>
+          <p class="hero-subtitle">
+            Natural voices in English, Bengali, Hindi, Spanish and more - with speed, pitch, style presets and
+            WAV/MP3 downloads. Voices run on your device, never upload your text, and work offline after the first download.
+          </p>
+        </section>
+
+        <main class="tool-section">
+          <div class="tts-grid">
+            <div class="controls-card tts-main-card">
+              <div class="audio-head-row">
+                <h3 class="controls-title">📝 Your text</h3>
+                <span id="tts-char" class="tag tag-input">0 / 5,000</span>
+              </div>
+              <textarea id="tts-text" class="tts-textarea" rows="8" maxlength="5000"
+                placeholder="Type or paste text here. Everything stays on your device."></textarea>
+              <div class="tts-text-meta">
+                <span id="tts-est" class="field-hint"></span>
+                <span id="tts-detect-note" class="tts-detect-note"></span>
+              </div>
+              <div class="tts-chip-row">
+                <button type="button" id="tts-sample" class="btn-secondary btn-mini">✨ Sample</button>
+                <button type="button" id="tts-paste" class="btn-secondary btn-mini">📋 Paste</button>
+                <button type="button" id="tts-clear" class="btn-secondary btn-mini">✕ Clear</button>
+                <label class="control-inline">
+                  <input type="checkbox" id="tts-auto-lang" checked /> Auto-detect language
+                </label>
+              </div>
+
+              <div class="tts-controls">
+                <div class="option-group">
+                  <label for="tts-lang" class="option-label">Language</label>
+                  <select id="tts-lang" class="form-select"></select>
+                </div>
+                <div class="option-group">
+                  <label for="tts-voice" class="option-label">Voice</label>
+                  <select id="tts-voice" class="form-select"></select>
+                </div>
+                <div class="option-group" id="tts-speaker-group">
+                  <label for="tts-speaker" class="option-label">Speaker <span id="tts-speaker-count" class="field-hint"></span></label>
+                  <div class="tts-inline-row">
+                    <input id="tts-speaker" class="form-input" type="number" min="1" value="1" inputmode="numeric" />
+                    <button type="button" id="tts-speaker-random" class="btn-secondary btn-mini" title="Pick a random speaker">🎲</button>
+                  </div>
+                </div>
+                <div class="option-group">
+                  <label for="tts-rate" class="option-label">Speed</label>
+                  <select id="tts-rate" class="form-select">
+                    <option value="0.5">0.5× (slow)</option>
+                    <option value="0.75">0.75×</option>
+                    <option value="1" selected>1× (normal)</option>
+                    <option value="1.25">1.25×</option>
+                    <option value="1.5">1.5×</option>
+                    <option value="1.75">1.75×</option>
+                    <option value="2">2× (fast)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="tts-run-row">
+                <button type="button" id="tts-speak" class="btn-primary">🔊 Speak</button>
+                <button type="button" id="tts-stop" class="btn-secondary btn-mini" disabled>⏹ Stop</button>
+                <button type="button" id="tts-replay" class="btn-secondary btn-mini" disabled>▶ Replay</button>
+                <button type="button" id="tts-download-wav" class="btn-secondary btn-mini" disabled>⬇ WAV</button>
+                <button type="button" id="tts-download-mp3" class="btn-secondary btn-mini" disabled>⬇ MP3</button>
+              </div>
+              <p class="field-hint">Ctrl/Cmd + Enter speaks. Long text is split into sentences automatically; the first use downloads the voice once.</p>
+              <p id="tts-voice-hint" class="field-hint"></p>
+
+              <div id="tts-progress" class="progress-section hidden">
+                <div class="progress-bar-track"><div id="tts-progress-bar" class="progress-bar-fill" style="width:0%"></div></div>
+                <p id="tts-progress-text" class="progress-text">Working…</p>
+              </div>
+
+              <div id="tts-error" class="au-error hidden">
+                <p id="tts-error-text"></p>
+                <button type="button" id="tts-error-copy" class="btn-secondary btn-mini">Copy details</button>
+              </div>
+            </div>
+
+            <div class="tts-side">
+              <div class="controls-card">
+                <h3 class="controls-title">🎙️ Voice studio</h3>
+                <p class="field-hint">
+                  Style presets shape pitch and pace. “Match my voice style” listens to a short recording to pick
+                  those settings - it is style matching, not voice cloning, and the recording never leaves your device.
+                </p>
+                <div id="tts-styles" class="tts-style-grid"></div>
+                <div class="tts-control-row">
+                  <label for="tts-pitch" class="option-label">Pitch <span id="tts-pitch-val">0 st</span></label>
+                  <input id="tts-pitch" type="range" min="-6" max="6" step="0.5" value="0" />
+                </div>
+                <p id="tts-style-note" class="field-hint">Natural</p>
+                <div class="tts-control-row">
+                  <label for="tts-pause" class="option-label">Sentence gap</label>
+                  <select id="tts-pause" class="form-select">
+                    <option value="0">No gap</option>
+                    <option value="120" selected>120 ms</option>
+                    <option value="250">250 ms</option>
+                    <option value="500">500 ms</option>
+                  </select>
+                </div>
+                <label class="control-inline">
+                  <input type="checkbox" id="tts-normalize" checked /> Normalize volume
+                </label>
+                <p class="field-hint">Pitch and EQ use the local audio engine (already used by the A/V tab) - it loads on first use.</p>
+                <div class="tts-record-row">
+                  <button type="button" id="tts-record" class="btn-secondary btn-mini">🎤 Match my voice style</button>
+                  <span id="tts-record-timer" class="audio-time"></span>
+                </div>
+                <p id="tts-record-status" class="field-hint"></p>
+              </div>
+
+              <div class="controls-card">
+                <h3 class="controls-title">💾 Voices &amp; storage</h3>
+                <div id="tts-model-status" class="tts-model-status"></div>
+                <div class="tts-model-actions">
+                  <button type="button" id="tts-model-download" class="btn-secondary btn-mini">⬇ Download for offline</button>
+                  <button type="button" id="tts-model-delete" class="btn-secondary btn-mini">🗑 Delete</button>
+                </div>
+                <p id="tts-storage-info" class="field-hint"></p>
+                <div id="tts-stored" class="tts-stored"></div>
+                <p class="field-hint">Voices are cached in your browser and can be deleted any time. The catalogue stays available for re-download.</p>
+              </div>
+            </div>
+
+            <div class="controls-card tts-clips-card">
+              <div class="audio-head-row">
+                <h3 class="controls-title">🎧 Clips</h3>
+                <span class="field-hint">Last 12 clips · WAV/MP3 downloads above</span>
+              </div>
+              <div id="tts-results" class="tts-results"></div>
+              <p class="field-hint">Clips live in this tab until you close it - download the ones you want to keep.</p>
             </div>
           </div>
         </main>

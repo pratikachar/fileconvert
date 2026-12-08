@@ -143,6 +143,7 @@ body {
 /* --- Navigation Tabs --- */
 .nav-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   background: var(--bg-card);
   padding: 6px;
@@ -1019,6 +1020,16 @@ html {
 
   .nav-tab {
     flex: 1 1 auto;
+    padding: 8px 6px;
+  }
+
+  /* Ten tabs with labels do not fit a tablet width; icons keep it one row. */
+  .nav-tab .tab-label {
+    display: none;
+  }
+
+  .tab-icon {
+    font-size: 1.1rem;
   }
 }
 
@@ -1088,7 +1099,7 @@ html {
     padding: 7px 6px;
     font-size: 0.7rem;
     gap: 3px;
-    /* Icon-only rail on phones (all 8 fit with room to spare, portrait and
+    /* Icon-only rail on phones (all ten fit with room to spare, portrait and
        landscape alike). Labels stay in the DOM for screen readers. */
     flex: 1 1 0;
     min-width: 0;
@@ -3196,6 +3207,324 @@ html {
   }
   .audio-result .ar-name {
     flex: 1 1 100%;
+  }
+}
+
+/* --- Text to Speech ------------------------------------------------------- */
+.tts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.tts-main-card {
+  min-width: 0;
+}
+
+.tts-side {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.tts-clips-card {
+  grid-column: 1 / -1;
+}
+
+.tts-textarea {
+  width: 100%;
+  margin-top: 14px;
+  padding: 14px;
+  min-height: 150px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-family);
+  font-size: 0.95rem;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.tts-textarea:focus {
+  outline: none;
+  border-color: var(--accent-purple);
+  box-shadow: 0 0 0 3px rgba(168, 85, 247, 0.16);
+}
+
+.tts-text-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 20px;
+}
+
+.tts-detect-note {
+  font-size: 0.75rem;
+  color: var(--accent-purple);
+  font-weight: 600;
+}
+
+.tts-chip-row,
+.tts-run-row,
+.tts-model-actions,
+.tts-record-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tts-chip-row {
+  margin: 12px 0 18px;
+}
+
+.tts-run-row {
+  margin-top: 16px;
+}
+
+.tts-run-row .btn-primary {
+  min-width: 190px;
+}
+
+.tts-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+}
+
+.tts-controls .option-group {
+  min-width: 0;
+}
+
+.tts-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tts-inline-row .form-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.tts-style-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 14px;
+}
+
+.tts-style {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-glass);
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition-normal);
+}
+
+.tts-style:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-purple);
+}
+
+.tts-style.active {
+  color: #fff;
+  background: var(--gradient-btn);
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(168, 85, 247, 0.3);
+}
+
+.tts-control-row {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tts-control-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent-purple);
+}
+
+.tts-record-row {
+  margin-top: 12px;
+}
+
+.tts-model-status {
+  display: grid;
+  gap: 3px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-glass);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.tts-model-title {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.tts-model-sub {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.tts-ok {
+  color: #5eead4;
+  font-weight: 600;
+}
+
+.tts-warn {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.tts-stored {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.tts-stored-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-glass);
+}
+
+.tts-stored-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tts-results {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tts-clip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-glass);
+}
+
+.tts-clip.active {
+  border-color: rgba(168, 85, 247, 0.55);
+  background: rgba(168, 85, 247, 0.08);
+}
+
+.tts-clip-play {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: var(--gradient-btn);
+  color: #fff;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.tts-clip-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.tts-clip-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tts-clip-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tts-clip-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 900px) {
+  .tts-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .tts-style-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .tts-style {
+    font-size: 0.74rem;
+    padding: 8px 4px;
+  }
+
+  .tts-run-row .btn-primary {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .tts-run-row .btn-mini {
+    flex: 1 1 auto;
+  }
+
+  .tts-clip {
+    flex-wrap: wrap;
+  }
+
+  .tts-clip-body {
+    flex: 1 1 60%;
+  }
+
+  .tts-clip-actions {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 420px) {
+  .tts-style-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
