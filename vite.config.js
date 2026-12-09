@@ -35,6 +35,13 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/ghraw-data/, ''),
       },
+      // MediaPipe face landmarker model. Google Storage sends no ACAO header, so
+      // the browser fetches it through this same-origin proxy (COEP-safe).
+      '/mp-data': {
+        target: 'https://storage.googleapis.com',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/mp-data/, '/mediapipe-models'),
+      },
     },
   },
   plugins: [

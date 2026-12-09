@@ -99,7 +99,7 @@
             <span class="tab-icon">🎵</span>
             <span class="tab-label">A/V</span>
           </button>
-          <button class="nav-tab" id="tab-btn-speech" data-tab="speech" role="tab" aria-selected="false" aria-label="Text to Speech" title="Text to Speech">
+          <button class="nav-tab" id="tab-btn-speech" data-tab="speech" role="tab" aria-selected="false" aria-label="Text to Speech and Talking Photo" title="Text to Speech and Talking Photo">
             <span class="tab-icon">🗣️</span>
             <span class="tab-label">Speak</span>
           </button>
@@ -1014,19 +1014,29 @@
         </main>
       </div>
 
-      <!-- TAB: TEXT TO SPEECH -->
+      <!-- TAB: TEXT TO SPEECH + TALKING PHOTO -->
       <div id="tab-content-speech" class="tab-content hidden">
         <section class="hero">
           <h1 class="hero-title">
-            Free <span class="gradient-text">Text to Speech</span>
+            Free <span class="gradient-text">Text to Speech &amp; Talking Photo</span>
           </h1>
           <p class="hero-subtitle">
-            Natural voices in English, Bengali, Hindi, Spanish and more - with speed, pitch, style presets and
-            WAV/MP3 downloads. Voices run on your device, never upload your text, and work offline after the first download.
+            Natural voices in English, Bengali, Hindi, Spanish and more, plus a photo that talks. Speed, pitch,
+            style presets, WAV/MP3 audio and MP4 video downloads. Everything runs on your device, never uploads
+            your text or photos, and works offline after the first model download.
           </p>
         </section>
 
-        <main class="tool-section">
+        <div class="speech-mode-switch" role="tablist" aria-label="Speech mode">
+          <button type="button" class="speech-mode-btn active" id="speech-mode-voice" role="tab" aria-selected="true">
+            🔊 Voice
+          </button>
+          <button type="button" class="speech-mode-btn" id="speech-mode-photo" role="tab" aria-selected="false">
+            📷 Talking Photo
+          </button>
+        </div>
+
+        <main class="tool-section" id="speech-voice-panel">
           <div class="tts-grid">
             <div class="controls-card tts-main-card">
               <div class="audio-head-row">
@@ -1152,6 +1162,124 @@
               </div>
               <div id="tts-results" class="tts-results"></div>
               <p class="field-hint">Clips live in this tab until you close it - download the ones you want to keep.</p>
+            </div>
+          </div>
+        </main>
+
+        <main class="tool-section hidden" id="speech-photo-panel">
+          <div class="lipsync-grid">
+            <div class="controls-card lipsync-photo-card">
+              <div class="audio-head-row">
+                <h3 class="controls-title">📷 Face photo</h3>
+                <span id="lipsync-face-note" class="tag tag-input">No photo</span>
+              </div>
+              <div id="lipsync-drop" class="lipsync-drop" role="button" tabindex="0" aria-label="Upload a face photo">
+                <div id="lipsync-photo-empty" class="lipsync-drop-empty">
+                  <div class="upload-icon">🙂</div>
+                  <p class="upload-text">Drop a portrait here</p>
+                  <p class="upload-subtext">or click to browse · JPG, PNG, WebP</p>
+                </div>
+                <canvas id="lipsync-preview" class="lipsync-preview hidden"></canvas>
+                <input type="file" id="lipsync-photo-input" class="file-input" accept="image/*,.jpg,.jpeg,.png,.webp,.avif" />
+              </div>
+              <div class="lipsync-photo-actions">
+                <button type="button" id="lipsync-replace" class="btn-secondary btn-mini hidden">↺ Replace photo</button>
+                <button type="button" id="lipsync-clear-photo" class="btn-secondary btn-mini hidden">✕ Remove</button>
+              </div>
+              <p class="field-hint">
+                A clear, front-facing photo works best. A square-ish crop around the face is selected automatically and
+                shown above. Photos are processed locally and never uploaded.
+              </p>
+            </div>
+
+            <div class="controls-card lipsync-options-card">
+              <h3 class="controls-title">🎬 Talking photo</h3>
+              <div class="option-group">
+                <label for="lipsync-clip" class="option-label">Soundtrack</label>
+                <select id="lipsync-clip" class="form-select"></select>
+                <div class="lipsync-audio-actions">
+                  <button type="button" id="lipsync-upload-audio" class="btn-secondary btn-mini">⬆ Upload audio</button>
+                  <span id="lipsync-audio-note" class="field-hint"></span>
+                  <input type="file" id="lipsync-audio-input" class="file-input" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm" />
+                </div>
+                <p class="field-hint">Use any clip from Voice mode, or upload a WAV/MP3/M4A recording.</p>
+              </div>
+
+              <div class="lipsync-tier-row">
+                <label class="lipsync-tier">
+                  <input type="radio" name="lipsync-tier" value="neural" checked />
+                  <span>
+                    <strong>Neural lip-sync</strong>
+                    <small>Wav2Lip · best quality · up to 10 s · 138 MB one-time download</small>
+                  </span>
+                </label>
+                <label class="lipsync-tier">
+                  <input type="radio" name="lipsync-tier" value="puppet" />
+                  <span>
+                    <strong>Fast puppet</strong>
+                    <small>Face-mesh animation · instant · up to 30 s</small>
+                  </span>
+                </label>
+              </div>
+
+              <div id="lipsync-license-box" class="lipsync-license hidden">
+                <label class="control-inline">
+                  <input type="checkbox" id="lipsync-license" />
+                  I understand Wav2Lip is for personal, non-commercial use and will not impersonate anyone without consent.
+                </label>
+              </div>
+
+              <div class="tts-controls">
+                <div class="option-group">
+                  <label for="lipsync-fps" class="option-label">Frame rate</label>
+                  <select id="lipsync-fps" class="form-select">
+                    <option value="20">20 fps</option>
+                    <option value="25" selected>25 fps (recommended)</option>
+                    <option value="30">30 fps</option>
+                  </select>
+                </div>
+              </div>
+              <p id="lipsync-cap-note" class="field-hint"></p>
+
+              <div class="tts-run-row">
+                <button type="button" id="lipsync-generate" class="btn-primary" disabled>🎬 Generate video</button>
+                <button type="button" id="lipsync-cancel" class="btn-secondary btn-mini hidden">⏹ Cancel</button>
+              </div>
+              <p id="lipsync-status" class="field-hint"></p>
+
+              <div id="lipsync-progress-wrap" class="progress-section hidden">
+                <div class="progress-bar-track"><div id="lipsync-progress-bar" class="progress-bar-fill" style="width:0%"></div></div>
+                <p id="lipsync-progress-text" class="progress-text">Working…</p>
+              </div>
+            </div>
+
+            <div class="controls-card lipsync-result-card hidden" id="lipsync-result-card">
+              <div class="audio-head-row">
+                <h3 class="controls-title">✅ Your video</h3>
+                <span id="lipsync-result-meta" class="tag tag-input"></span>
+              </div>
+              <video id="lipsync-video" class="lipsync-video" controls playsinline></video>
+              <div class="tts-run-row">
+                <button type="button" id="lipsync-download" class="btn-primary">⬇ Download MP4</button>
+              </div>
+              <p class="field-hint">MP4 (H.264 + AAC) plays in every browser, editor and social app. Nothing was uploaded.</p>
+            </div>
+
+            <div class="controls-card lipsync-model-card">
+              <div class="audio-head-row">
+                <h3 class="controls-title">💾 Models &amp; storage</h3>
+                <span class="field-hint">Downloaded once, then offline</span>
+              </div>
+              <div id="lipsync-model-status" class="lipsync-model-status"></div>
+              <div class="tts-model-actions">
+                <button type="button" id="lipsync-model-prefetch" class="btn-secondary btn-mini">⬇ Download both models</button>
+                <button type="button" id="lipsync-model-delete" class="btn-secondary btn-mini">🗑 Delete Wav2Lip</button>
+              </div>
+              <p id="lipsync-storage-info" class="field-hint"></p>
+              <p class="field-hint">
+                The face model is 4 MB; Wav2Lip is 138 MB. Both are cached in your browser and can be deleted any time.
+                Wav2Lip will be downloaded again automatically the next time you make a neural video.
+              </p>
             </div>
           </div>
         </main>

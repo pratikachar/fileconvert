@@ -31,3 +31,9 @@
   to = "https://raw.githubusercontent.com/:splat"
   status = 200
   force = true
+
+[[redirects]]
+  from = "/mp-data/*"
+  to = "https://storage.googleapis.com/mediapipe-models/:splat"
+  status = 200
+  force = true

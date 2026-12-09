@@ -48,6 +48,7 @@ import {
 } from './style.js';
 import { runFFmpeg } from '../converters/media.js';
 import { formatBytes } from '../audio/waveform.js';
+import { setupLipsync } from '../lipsync/lipsyncTab.js';
 
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'fileforge-tts-v1';
@@ -98,6 +99,7 @@ const state = {
 let toastTimer = null;
 let saveTimer = null;
 let detectTimer = null;
+let lipsyncApi = null;
 
 function toast(msg) {
   let t = $('app-toast');
@@ -411,6 +413,7 @@ function addClip(blob, text, seconds) {
   state.activeClipId = id;
   renderClips();
   refreshButtons();
+  lipsyncApi?.refreshClips();
   return clip;
 }
 
@@ -431,6 +434,7 @@ function renderClips() {
           <span class="tts-clip-meta">${fmtDuration(c.seconds)} · ${formatBytes(c.size)} · ${escapeHtml(c.voice)}</span>
         </span>
         <span class="tts-clip-actions">
+          <button type="button" class="btn-secondary btn-mini" data-act="photo" data-id="${c.id}" title="Use as talking photo soundtrack">🎬</button>
           <button type="button" class="btn-secondary btn-mini" data-act="download" data-id="${c.id}" title="Download WAV">⬇</button>
           <button type="button" class="btn-secondary btn-mini" data-act="share" data-id="${c.id}" title="Share">📤</button>
           <button type="button" class="btn-secondary btn-mini" data-act="remove" data-id="${c.id}" title="Delete">✕</button>
@@ -457,6 +461,8 @@ function renderClips() {
         downloadBlob(clip.blob, clip.name);
       } else if (act === 'share') {
         shareClip(clip);
+      } else if (act === 'photo') {
+        lipsyncApi?.useSpeechClip(clip);
       } else if (act === 'remove') {
         removeClip(clip);
       }
@@ -474,6 +480,7 @@ function removeClip(clip) {
   if (state.activeClipId === clip.id) state.activeClipId = state.clips[0] ? state.clips[0].id : null;
   renderClips();
   refreshButtons();
+  lipsyncApi?.refreshClips();
 }
 
 function toggleClipPlayback(clip) {
@@ -1363,4 +1370,5 @@ export function setupTtsTab() {
   refreshStorageUI();
   renderClips();
   refreshButtons();
+  lipsyncApi = setupLipsync({ getClips: () => state.clips });
 }

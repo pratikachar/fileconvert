@@ -30,6 +30,10 @@
     {
       "source": "/ghraw-data/(.*)",
       "destination": "https://raw.githubusercontent.com/$1"
+    },
+    {
+      "source": "/mp-data/(.*)",
+      "destination": "https://storage.googleapis.com/mediapipe-models/$1"
     }
   ]
 }
