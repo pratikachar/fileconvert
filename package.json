@@ -4,8 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && node scripts/copy-piper-wasm.mjs && node scripts/copy-mediapipe-wasm.mjs && vite",
-    "build": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && node scripts/copy-piper-wasm.mjs && node scripts/copy-mediapipe-wasm.mjs && vite build",
+    "dev": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && node scripts/copy-piper-wasm.mjs && node scripts/copy-mediapipe-wasm.mjs && node scripts/copy-pdfjs.mjs && node scripts/copy-ort-hf.mjs && vite",
+    "build": "node scripts/copy-ort-wasm.mjs && node scripts/copy-opencv-wasm.mjs && node scripts/copy-ocr.mjs && node scripts/copy-piper-wasm.mjs && node scripts/copy-mediapipe-wasm.mjs && node scripts/copy-pdfjs.mjs && node scripts/copy-ort-hf.mjs && vite build && node scripts/trim-duplicate-wasm.mjs",
     "preview": "vite preview"
   },
   "devDependencies": {

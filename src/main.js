@@ -24,6 +24,7 @@ import { setupTtsTab } from './tts/ttsTab.js';
 import { setupTextTab } from './texttools/textTab.js';
 import { setupPdfTab } from './pdftools/pdfTab.js';
 import { setupDailyTab } from './daily/dailyTab.js';
+import { setupGuide } from './guide/guide.js';
 import { setupInstall } from './utils/install.js';
 import { takeInbox, routeShared } from './utils/sharedInbox.js';
 import { addRecent, listRecent, getRecent, clearRecent, timeAgo } from './utils/recentFiles.js';
@@ -942,6 +943,7 @@ function init() {
   setupTextTab();
   setupPdfTab();
   setupDailyTab();
+  setupGuide();
   setupInstall();
   setupShortcuts();
   window.__converterLoadFile = handleFile;

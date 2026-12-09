@@ -1,0 +1,127 @@
+/**
+ * Translator routing / chunking tests (src/texttools/translator.js).
+ * Run: node scripts/test-translator.mjs
+ */
+import {
+  TRANSLATOR_LANGS,
+  DIRECT_MODELS,
+  EN_MUL_MODEL,
+  MUL_EN_MODEL,
+  planTranslation,
+  planModelCount,
+  describePlan,
+  splitChunks,
+  splitParagraphs,
+  langName,
+} from '../src/texttools/translator.js';
+import { TEXT_TOOLS } from '../src/texttools/textTab.js';
+
+let pass = 0;
+const fails = [];
+function check(name, cond, extra = '') {
+  if (cond) pass++;
+  else fails.push(`${name}${extra ? ' :: ' + extra : ''}`);
+}
+
+const single = (p) => (p && p.length === 1 ? p[0] : null);
+
+{
+  check('langs: unique codes', new Set(TRANSLATOR_LANGS.map((l) => l.code)).size === TRANSLATOR_LANGS.length);
+  check('langs: English is present', TRANSLATOR_LANGS.some((l) => l.code === 'en'));
+  check('langs: name lookup', langName('hi') === 'Hindi');
+}
+
+{
+  const hi = single(planTranslation('en', 'hi'));
+  check('route: en->hi uses the dedicated model', hi && hi.model === DIRECT_MODELS['en-hi'], JSON.stringify(hi));
+  const hiBack = single(planTranslation('hi', 'en'));
+  check('route: hi->en uses the dedicated model', hiBack && hiBack.model === DIRECT_MODELS['hi-en']);
+  const es = single(planTranslation('en', 'es'));
+  check('route: en->es dedicated', es && es.model === DIRECT_MODELS['en-es']);
+  const ja = single(planTranslation('en', 'ja'));
+  check('route: en->ja uses the jap checkpoint', ja && ja.model === DIRECT_MODELS['en-ja']);
+}
+
+{
+  const bn = single(planTranslation('en', 'bn'));
+  check('route: en->bn goes through the multilingual model', bn && bn.model === EN_MUL_MODEL, JSON.stringify(bn));
+  check('route: en->bn prefixes the target token', bn && bn.token === '>>ben<<', bn && bn.token);
+  for (const code of ['ta', 'te', 'mr', 'gu', 'ur']) {
+    const s = single(planTranslation('en', code));
+    check(`route: en->${code} has a target token`, s && s.model === EN_MUL_MODEL && /^>>[a-z]+<<$/.test(s.token || ''), JSON.stringify(s));
+  }
+}
+
+{
+  const back = single(planTranslation('bn', 'en'));
+  check('route: bn->en uses mul-en', back && back.model === MUL_EN_MODEL);
+  check('route: mul-en needs no token', back && back.token === null);
+}
+
+{
+  const pivot = planTranslation('hi', 'es');
+  check('route: hi->es pivots through English', pivot && pivot.length === 2, JSON.stringify(pivot));
+  check('route: pivot stage 1 is hi->en', pivot && pivot[0].model === DIRECT_MODELS['hi-en']);
+  check('route: pivot stage 2 is en->es', pivot && pivot[1].model === DIRECT_MODELS['en-es']);
+  check('route: pivot description says so', /Pivots through English/.test(describePlan(pivot, 'hi', 'es')));
+  check('route: pivot model count is 2', planModelCount(pivot) === 2);
+}
+
+{
+  const bnToTa = planTranslation('bn', 'ta');
+  check('route: bn->ta pivots (bn->en, then en->ta)', bnToTa && bnToTa.length === 2 && bnToTa[0].model === MUL_EN_MODEL && bnToTa[1].model === EN_MUL_MODEL);
+}
+
+{
+  check('route: same language is an empty plan', Array.isArray(planTranslation('hi', 'hi')) && planTranslation('hi', 'hi').length === 0);
+  check('route: unknown language returns null', planTranslation('xx', 'en') === null);
+  check('route: unknown target returns null', planTranslation('en', 'xx') === null);
+  check('route: describePlan handles null', /not available/.test(describePlan(null, 'xx', 'en')));
+}
+
+{
+  // Every catalog language can reach and leave English.
+  for (const l of TRANSLATOR_LANGS) {
+    check(`route: en->${l.code} exists`, !!planTranslation('en', l.code));
+    check(`route: ${l.code}->en exists`, !!planTranslation(l.code, 'en'));
+  }
+  // And every non-English pair resolves through a pivot.
+  for (const a of TRANSLATOR_LANGS.filter((l) => l.code !== 'en')) {
+    for (const b of TRANSLATOR_LANGS.filter((l) => l.code !== 'en' && l.code !== a.code)) {
+      check(`route: ${a.code}->${b.code} resolves`, !!planTranslation(a.code, b.code));
+    }
+  }
+}
+
+{
+  const p = 'This is a sentence. And another one! Is this a question? ' + 'word '.repeat(140).trim();
+  const chunks = splitChunks(p, 200);
+  check('chunk: splits long text', chunks.length > 1);
+  check('chunk: never exceeds the limit', chunks.every((c) => c.length <= 200), chunks.map((c) => c.length).join(','));
+  check('chunk: preserves all words', chunks.join(' ').split(/\s+/).length === p.split(/\s+/).length);
+  check('chunk: empty input', splitChunks('', 100).length === 0);
+  const one = splitChunks('Short text.', 100);
+  check('chunk: short text is untouched', one.length === 1 && one[0] === 'Short text.');
+  const hard = splitChunks('abcdefghijklmnopqrstuvwxyz', 10);
+  check('chunk: hard-splits a monster word', hard.join('') === 'abcdefghijklmnopqrstuvwxyz' && hard.every((c) => c.length <= 10));
+  const deva = splitChunks('यह एक वाक्य है। दूसरा वाक्य है। तीसरा वाक्य है।', 24);
+  check('chunk: respects Devanagari danda', deva.length > 1 && deva.every((c) => c.length <= 24), JSON.stringify(deva));
+}
+
+{
+  const paras = splitParagraphs('One\r\n\r\nTwo\n\n\n\nThree');
+  check('paragraphs: split on blank lines', JSON.stringify(paras) === JSON.stringify(['One', 'Two', 'Three']), JSON.stringify(paras));
+  check('paragraphs: single line', splitParagraphs('only').length === 1);
+  check('paragraphs: whitespace only', splitParagraphs(' \n\n ').length === 0);
+}
+
+{
+  check('text tab: translate tool is registered', TEXT_TOOLS.some((t) => t.id === 'translate'));
+  check('text tab: every tool has a label', TEXT_TOOLS.every((t) => t.label && t.id));
+}
+
+console.log(`Translator tests: ${pass} passed, ${fails.length} failed`);
+if (fails.length) {
+  for (const f of fails) console.error('  FAIL ' + f);
+  process.exit(1);
+}

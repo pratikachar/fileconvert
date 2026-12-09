@@ -10,6 +10,10 @@ import {
   genPassword, passwordCharset, countWords, diffLines, UNIT_CATEGORIES,
   convertUnit, tsToDate, dateToTs, testRegex, convertColor,
 } from './texttools.js';
+import {
+  TRANSLATOR_LANGS, planTranslation, describePlan, planModelCount,
+  translateText, translatorCache, clearTranslatorCache, MODEL_MB,
+} from './translator.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,6 +24,7 @@ export const TEXT_TOOLS = [
   { id: 'jwt', label: '🎫 JWT decode', short: '🎫 JWT' },
   { id: 'password', label: '🔑 Passwords', short: '🔑 PW' },
   { id: 'words', label: '📝 Word count', short: '📝 Words' },
+  { id: 'translate', label: '🌐 Translate', short: '🌐 Tr' },
   { id: 'diff', label: '🔀 Text diff', short: '🔀 Diff' },
   { id: 'markdown', label: '📄 Markdown', short: '📄 MD' },
   { id: 'barcode', label: '📊 Barcodes', short: '📊 Codes' },
@@ -209,6 +214,157 @@ function renderTextPanel() {
     };
     $('tt-wc-in').addEventListener('input', update);
     update();
+    return;
+  }
+
+  if (t === 'translate') {
+    const opts = (sel) => TRANSLATOR_LANGS.map((l) =>
+      `<option value="${l.code}"${l.code === sel ? ' selected' : ''}>${l.name}</option>`).join('');
+    el.innerHTML = `
+      <div class="tr-row">
+        <div class="tr-col"><label class="control-label" for="tt-tr-from">From</label>
+          <select id="tt-tr-from" class="form-select">${opts('en')}</select></div>
+        <button type="button" class="btn-secondary btn-mini tr-swap" id="tt-tr-swap" aria-label="Swap languages" title="Swap languages">⇄</button>
+        <div class="tr-col"><label class="control-label" for="tt-tr-to">To</label>
+          <select id="tt-tr-to" class="form-select">${opts('hi')}</select></div>
+      </div>
+      <p class="field-hint" id="tt-tr-route"></p>
+      <label class="control-label" for="tt-tr-in">Text <span class="field-hint">(<span id="tt-tr-len">0</span> / 4000 chars)</span></label>
+      <textarea id="tt-tr-in" class="form-textarea" rows="6" maxlength="4000" placeholder="Paste text to translate…"></textarea>
+      <div class="editor-actions">
+        <button type="button" class="btn-primary btn-mini" id="tt-tr-go">Translate</button>
+        <button type="button" class="btn-secondary btn-mini" id="tt-tr-clear">Clear</button>
+      </div>
+      <div class="progress-section hidden" id="tt-tr-progress">
+        <div class="progress-bar-track"><div class="progress-bar-fill" id="tt-tr-bar" style="width:0%"></div></div>
+        <p class="progress-text" id="tt-tr-status">Working…</p>
+      </div>
+      <label class="control-label" for="tt-tr-out">Translation</label>
+      <textarea id="tt-tr-out" class="form-textarea" rows="6" readonly placeholder="Translation appears here…"></textarea>
+      <div class="editor-actions">
+        <button type="button" class="btn-secondary btn-mini" id="tt-tr-copy">Copy</button>
+        <button type="button" class="btn-secondary btn-mini" id="tt-tr-dl">Download .txt</button>
+        <button type="button" class="btn-secondary btn-mini" id="tt-tr-speak">🔊 Speak this</button>
+      </div>
+      <p class="field-hint">Runs fully on this device with OPUS-MT. No account, no quota, no text sent anywhere. Each model downloads once (≈${MODEL_MB} MB) and stays cached.</p>
+      <div class="editor-actions"><button type="button" class="btn-secondary btn-mini" id="tt-tr-models">Manage downloaded models</button></div>
+      <div class="field-hint" id="tt-tr-cache"></div>`;
+
+    const syncRoute = () => {
+      const from = $('tt-tr-from').value;
+      const to = $('tt-tr-to').value;
+      const plan = planTranslation(from, to);
+      $('tt-tr-route').textContent = describePlan(plan, from, to) +
+        (plan && plan.length ? ` · ${planModelCount(plan) * MODEL_MB} MB download once` : '');
+      const go = $('tt-tr-go');
+      if (go) go.disabled = !plan || !plan.length;
+      return plan;
+    };
+    const setStatus = (msg, pct) => {
+      $('tt-tr-progress').classList.remove('hidden');
+      $('tt-tr-status').textContent = msg;
+      $('tt-tr-bar').style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+    };
+    const setResult = (text) => {
+      $('tt-tr-out').value = text;
+      $('tt-tr-go').disabled = false;
+      const disabled = !text;
+      ['tt-tr-copy', 'tt-tr-dl', 'tt-tr-speak'].forEach((id) => { $(id).disabled = disabled; });
+    };
+    const refreshCache = async () => {
+      const box = $('tt-tr-cache');
+      try {
+        const info = await translatorCache();
+        if (!info.entries) { box.textContent = 'No translation models cached yet.'; return; }
+        box.textContent = `${info.models.length || info.entries} model(s) cached · ${(info.bytes / 1048576).toFixed(0)} MB. Clear at any time - they re-download when needed.`;
+      } catch (err) {
+        box.textContent = 'Model cache unavailable: ' + (err && err.message ? err.message : err);
+      }
+    };
+
+    $('tt-tr-in').addEventListener('input', () => { $('tt-tr-len').textContent = $('tt-tr-in').value.length; });
+    $('tt-tr-from').addEventListener('change', syncRoute);
+    $('tt-tr-to').addEventListener('change', syncRoute);
+    $('tt-tr-swap').addEventListener('click', () => {
+      const f = $('tt-tr-from').value;
+      $('tt-tr-from').value = $('tt-tr-to').value;
+      $('tt-tr-to').value = f;
+      syncRoute();
+    });
+    $('tt-tr-clear').addEventListener('click', () => {
+      $('tt-tr-in').value = '';
+      $('tt-tr-len').textContent = '0';
+      setResult('');
+      $('tt-tr-progress').classList.add('hidden');
+    });
+    $('tt-tr-go').addEventListener('click', async () => {
+      const from = $('tt-tr-from').value;
+      const to = $('tt-tr-to').value;
+      const text = $('tt-tr-in').value;
+      if (!text.trim()) { setStatus('Type or paste some text first.', 0); return; }
+      const plan = syncRoute();
+      if (!plan || !plan.length) { setStatus('Pick two different supported languages.', 0); return; }
+      const t0 = performance.now();
+      setResult('');
+      $('tt-tr-go').disabled = true;
+      setStatus(`Preparing ${planModelCount(plan)} model(s)…`, 2);
+      try {
+        const out = await translateText(text, from, to, (p) => {
+          const step = p.step || 1;
+          const steps = p.steps || 1;
+          if (p.phase === 'loading') {
+            setStatus(`Downloading / loading model ${step}/${steps}… ${Math.round(p.percent || 0)}%`, 4 + (p.percent || 0) * 0.4);
+          } else {
+            setStatus(`Translating ${step}/${steps}… ${p.done}/${p.total}`, 50 + (p.done / Math.max(1, p.total)) * 48);
+          }
+        });
+        setResult(out);
+        const secs = ((performance.now() - t0) / 1000).toFixed(1);
+        setStatus(`Done in ${secs}s · ${out.length} chars.`, 100);
+        refreshCache();
+        toast('Translation ready');
+      } catch (err) {
+        setStatus('Translation failed: ' + (err && err.message ? err.message : err), 0);
+        $('tt-tr-go').disabled = false;
+      }
+    });
+    $('tt-tr-copy').addEventListener('click', () => copyText($('tt-tr-out').value, 'Translation copied'));
+    $('tt-tr-dl').addEventListener('click', () => {
+      const text = $('tt-tr-out').value;
+      if (!text) return;
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `translation-${$('tt-tr-from').value}-${$('tt-tr-to').value}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    });
+    $('tt-tr-speak').addEventListener('click', () => {
+      const text = $('tt-tr-out').value;
+      if (!text) return;
+      if (typeof window.__ttsSpeakText === 'function') {
+        window.__ttsSpeakText(text);
+      } else {
+        toast('Open the Speech tab to use text-to-speech');
+      }
+    });
+    $('tt-tr-models').addEventListener('click', async () => {
+      const box = $('tt-tr-cache');
+      box.textContent = 'Checking model cache…';
+      const info = await translatorCache().catch(() => null);
+      if (!info) { box.textContent = 'Model cache unavailable in this browser.'; return; }
+      if (!info.entries) { box.textContent = 'No translation models cached yet.'; return; }
+      box.innerHTML = `${info.models.length || info.entries} model(s) cached · ${(info.bytes / 1048576).toFixed(0)} MB · <button type="button" class="btn-secondary btn-mini" id="tt-tr-clear-cache">Delete</button>`;
+      $('tt-tr-clear-cache').addEventListener('click', async () => {
+        const n = await clearTranslatorCache();
+        toast(`Deleted ${n} cached model file(s)`);
+        refreshCache();
+      });
+    });
+    syncRoute();
+    setResult('');
+    refreshCache();
     return;
   }
 

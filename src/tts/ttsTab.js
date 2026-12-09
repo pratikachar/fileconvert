@@ -1371,4 +1371,20 @@ export function setupTtsTab() {
   renderClips();
   refreshButtons();
   lipsyncApi = setupLipsync({ getClips: () => state.clips });
+
+  // Let other tools (translator, PDF text, the user guide) send text here.
+  window.__ttsSpeakText = (text) => {
+    const btn = document.getElementById('tab-btn-speech');
+    if (btn) btn.click();
+    if (lipsyncApi && typeof lipsyncApi.setMode === 'function') lipsyncApi.setMode('voice');
+    const box = $('tts-text');
+    if (!box) return;
+    box.value = String(text || '').slice(0, MAX_CHARS);
+    const code = detectLanguage(box.value);
+    if (code !== state.lang && voicesFor(code).length) setLanguage(code);
+    updateCounter();
+    saveSettingsSoon();
+    box.focus();
+    toast('Text loaded - press Generate speech');
+  };
 }

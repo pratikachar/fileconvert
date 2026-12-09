@@ -36,6 +36,17 @@ export function ocrSizeMB() {
   return 17;
 }
 
+/**
+ * OCR languages staged into /ocr by scripts/copy-ocr.mjs. Each is downloaded
+ * once by `dev`/`build`; the worker IDB-caches them per browser.
+ */
+export const OCR_LANGS = Object.freeze({
+  eng: 'English',
+  hin: 'Hindi',
+  ben: 'Bengali',
+  spa: 'Spanish',
+});
+
 /** Long-side cap for OCR canvases. Beyond this, detail gains are not worth the time. */
 export const OCR_MAX_DIM = 2400;
 /** Small images are upscaled to at least this long side (glyph height matters). */
@@ -209,6 +220,7 @@ export function prepareOcrCanvas(source, { mode = 'enhance', maxDim = OCR_MAX_DI
 
 let workerPromise = null;
 let activeLogger = () => {};
+let currentLang = 'eng';
 
 /**
  * Load (once) and return the OCR worker. onProgress receives { status, progress }.
@@ -245,11 +257,26 @@ export function loadOCR(onProgress = () => {}) {
 }
 
 /**
+ * Switch the shared worker to another staged language. Reuses the loaded
+ * worker (reinitialize loads the language data; the second switch back is
+ * instant because tesseract.js keeps it cached).
+ */
+export async function ensureOcrLang(lang = 'eng') {
+  const target = OCR_LANGS[lang] ? lang : 'eng';
+  const worker = await loadOCR();
+  if (target !== currentLang) {
+    await worker.reinitialize(target);
+    currentLang = target;
+  }
+  return worker;
+}
+
+/**
  * Recognize text in an image (canvas, ImageData, Blob or URL).
  *
  * @param {*} image
  * @param {function} onProgress - ({status, progress, pass, passes})
- * @param {object} opts - { mode: 'smart'|'fast'|'raw', layout: 'auto'|'block'|'sparse' }
+ * @param {object} opts - { mode: 'smart'|'fast'|'raw', layout: 'auto'|'block'|'sparse', lang }
  * @returns {Promise<{text, confidence, words, mode, passes}>}
  */
 export async function recognizeImage(image, onProgress = () => {}, opts = {}) {
@@ -266,6 +293,7 @@ export async function recognizeImage(image, onProgress = () => {}, opts = {}) {
       passes: variants.length,
     });
   });
+  await ensureOcrLang(opts.lang || 'eng');
   try {
     await worker.setParameters({ tessedit_pageseg_mode: OCR_LAYOUTS[layoutKey].psm });
   } catch { /* keep engine defaults */ }

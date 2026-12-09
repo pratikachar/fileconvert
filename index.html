@@ -1289,7 +1289,7 @@
       <div id="tab-content-text" class="tab-content hidden">
         <section class="hero">
           <h1 class="hero-title">Free <span class="gradient-text">Text & Dev Tools</span></h1>
-          <p class="hero-subtitle">JSON, Base64, JWT, passwords, diffs, Markdown, barcodes, units, timestamps, regex, color picker - everything stays on your device.</p>
+          <p class="hero-subtitle">JSON, Base64, JWT, passwords, diffs, Markdown, barcodes, units, timestamps, regex, color picker and a private on-device translator - everything stays on your device.</p>
         </section>
 
         <main class="tool-section">
@@ -1305,7 +1305,7 @@
       <div id="tab-content-pdf" class="tab-content hidden">
         <section class="hero">
           <h1 class="hero-title">Free <span class="gradient-text">PDF Tools</span></h1>
-          <p class="hero-subtitle">Merge PDFs, split & extract pages, watermark every page with text or a logo, build PDFs from your photos, rotate pages - everything stays on your device.</p>
+          <p class="hero-subtitle">Merge PDFs, split & extract pages, watermark every page with text or a logo, build PDFs from your photos, rotate pages, or pull text out of digital and scanned PDFs - everything stays on your device.</p>
         </section>
 
         <main class="tool-section">
@@ -1377,10 +1377,23 @@
         </div>
       </div>
 
+      <!-- User guide -->
+      <div id="guide-dialog" class="modal-overlay hidden">
+        <div class="modal-card guide-card" role="dialog" aria-modal="true" aria-label="FileForgeX user guide">
+          <div class="guide-head">
+            <h3 class="controls-title">📖 User guide</h3>
+            <button class="btn-secondary btn-mini" id="guide-close" aria-label="Close user guide">Close ✕</button>
+          </div>
+          <input type="search" id="guide-search" class="form-input guide-search" placeholder="Search: OCR, PDF, translate, talking photo, privacy…" autocomplete="off" />
+          <div id="guide-body" class="guide-body"></div>
+        </div>
+      </div>
+
       <!-- Footer -->
       <footer class="footer">
         <p>FileForgeX. 100% Free client-side file conversion, icon generation & QR code maker. Full Privacy</p>
         <p class="footer-sub">Works completely in your browser. Zero server uploads.</p>
+        <p class="footer-guide"><button type="button" id="guide-open" class="footer-guide-btn">📖 User guide</button></p>
         <p class="footer-credit">Made by <a class="credit-link" href="https://pratik-acharya.netlify.app/" target="_blank" rel="noopener noreferrer">Pratik Acharya<span class="credit-ext" aria-hidden="true">↗</span></a></p>
       </footer>
     </div>

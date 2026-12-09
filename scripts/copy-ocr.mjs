@@ -41,27 +41,38 @@ for (const f of CORE_FILES) {
   copyOnce(resolve(root, 'node_modules/tesseract.js-core', f), resolve(destDir, f));
 }
 
-// English traineddata (LSTM build, matches tesseract.js v7 defaults).
-const LANG_URL = 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0/eng.traineddata.gz';
-const langDest = resolve(destDir, 'eng.traineddata.gz');
-if (existsSync(langDest)) {
-  skipped++;
-  console.log('eng.traineddata.gz present, skipping download');
-} else {
-  console.log('downloading eng.traineddata (~15 MB, once)…');
-  const res = await fetch(LANG_URL);
+// Language data (LSTM build, matches tesseract.js v7 defaults). English is the
+// UI default; the other three are offered for PDF/scan text and are small.
+const LANGS = [
+  { code: 'eng', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng/4.0.0/eng.traineddata.gz' },
+  { code: 'hin', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/hin/4.0.0/hin.traineddata.gz' },
+  { code: 'ben', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/ben/4.0.0/ben.traineddata.gz' },
+  { code: 'spa', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/spa/4.0.0/spa.traineddata.gz' },
+];
+
+let langBytes = 0;
+for (const lang of LANGS) {
+  const dest = resolve(destDir, `${lang.code}.traineddata.gz`);
+  if (existsSync(dest)) {
+    skipped++;
+    langBytes += statSync(dest).size;
+    continue;
+  }
+  console.log(`downloading ${lang.code}.traineddata (once)…`);
+  const res = await fetch(lang.url);
   if (!res.ok) {
-    console.error(`Language download failed (HTTP ${res.status}). OCR will not work until this succeeds.`);
+    console.error(`${lang.code} download failed (HTTP ${res.status}). OCR for that language will not work until this succeeds.`);
     process.exit(1);
   }
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf[0] !== 0x1f || buf[1] !== 0x8b) {
-    console.error('Downloaded language file is not gzip - aborting (CDN returned an error page?).');
+    console.error(`Downloaded ${lang.code} data is not gzip - aborting (CDN returned an error page?).`);
     process.exit(1);
   }
-  writeFileSync(langDest, buf);
+  writeFileSync(dest, buf);
   copied++;
+  langBytes += buf.length;
 }
 
-const totalMB = (statSync(langDest).size / 1024 / 1024).toFixed(1);
+const totalMB = (langBytes / 1024 / 1024).toFixed(1);
 console.log(`ocr assets ready (copied ${copied}, skipped ${skipped}) - lang data ${totalMB} MB`);

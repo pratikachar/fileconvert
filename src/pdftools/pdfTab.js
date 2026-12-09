@@ -5,6 +5,7 @@
  */
 import JSZip from 'jszip';
 import { revealPanel } from '../utils/scrollPanel.js';
+import { OCR_LANGS } from '../editors/ocr.js';
 
 // pdf-lib (~600 KB) stays out of the main bundle: this module never imports
 // pdftools.js statically. ensurePdfLib() dynamic-imports it on first need
@@ -29,6 +30,7 @@ export const PDF_TOOLS = [
   { id: 'split', label: '✂️ Split / Extract', short: '✂️ Split' },
   { id: 'images', label: '🖼️ Images → PDF', short: '🖼️ Images' },
   { id: 'rotate', label: '🔄 Rotate Pages', short: '🔄 Rotate' },
+  { id: 'text', label: '📝 PDF → Text', short: '📝 Text' },
   { id: 'watermark', label: '💧 Watermark', short: '💧 Mark' },
 ];
 
@@ -255,7 +257,7 @@ function renderPdfTools() {
     if (t.id === 'merge') {
       disabled = nPdf < 2;
       why = 'Load at least 2 PDFs to merge them.';
-    } else if (t.id === 'split' || t.id === 'rotate' || t.id === 'watermark') {
+    } else if (t.id === 'split' || t.id === 'rotate' || t.id === 'watermark' || t.id === 'text') {
       disabled = nPdf < 1;
       why = 'Load a PDF first.';
     } else if (t.id === 'images') {
@@ -455,6 +457,121 @@ function renderPdfPanel() {
         setIdle();
       }
     });
+    return;
+  }
+
+  if (t === 'text') {
+    const list = pdfs();
+    el.innerHTML = `
+      <label class="control-label" for="pdf-text-file">PDF</label>
+      <select id="pdf-text-file" class="form-select">${fileOptions(list)}</select>
+      <label class="control-inline"><input type="checkbox" id="pdf-text-ocr" checked /> OCR scanned pages (slower; engine downloads once)</label>
+      <label class="control-label" for="pdf-text-lang">OCR language</label>
+      <select id="pdf-text-lang" class="form-select">
+        ${Object.entries(OCR_LANGS).map(([code, name]) => `<option value="${code}"${code === 'eng' ? ' selected' : ''}>${name}</option>`).join('')}
+      </select>
+      <div class="editor-actions">
+        <button type="button" class="btn-primary btn-mini" id="pdf-text-run">📝 Extract text</button>
+      </div>
+      <div class="progress-section hidden" id="pdf-text-progress">
+        <div class="progress-bar-track"><div class="progress-bar-fill" id="pdf-text-bar" style="width:0%"></div></div>
+        <p class="progress-text" id="pdf-text-status">Working…</p>
+      </div>
+      <label class="control-label" for="pdf-text-out">Extracted text</label>
+      <textarea id="pdf-text-out" class="form-textarea" rows="10" readonly placeholder="Text from every page appears here…"></textarea>
+      <div class="editor-actions">
+        <button type="button" class="btn-secondary btn-mini" id="pdf-text-copy">Copy text</button>
+        <button type="button" class="btn-secondary btn-mini" id="pdf-text-dl">Download .txt</button>
+        <button type="button" class="btn-secondary btn-mini" id="pdf-text-speak">🔊 Speak this</button>
+      </div>
+      <p class="field-hint">Digital text layers are read directly. Pages that are scans get local OCR with Tesseract, so mixed documents work too. Nothing is uploaded.</p>`;
+
+    const sel = $('pdf-text-file');
+    const out = $('pdf-text-out');
+    let current = null;
+    const baseName = (name) => String(name || 'document').replace(/\.[^.]+$/, '');
+    const setProgress = (msg, pct) => {
+      $('pdf-text-progress').classList.remove('hidden');
+      $('pdf-text-status').textContent = msg;
+      $('pdf-text-bar').style.width = `${Math.max(0, Math.min(100, pct || 0))}%`;
+    };
+    const syncButtons = () => {
+      ['pdf-text-copy', 'pdf-text-dl', 'pdf-text-speak'].forEach((id) => { $(id).disabled = !out.value; });
+    };
+
+    $('pdf-text-run').addEventListener('click', async () => {
+      const file = list.find((f) => f.id === sel.value) || list[0];
+      if (!file) return;
+      const btn = $('pdf-text-run');
+      btn.disabled = true;
+      out.value = '';
+      syncButtons();
+      setProgress('Opening the PDF…', 3);
+      try {
+        const { extractPdfText } = await import('./pdfText.js');
+        const result = await extractPdfText(file.file, {
+          ocr: $('pdf-text-ocr').checked,
+          ocrLang: $('pdf-text-lang').value,
+          onProgress: (p) => {
+            const page = p.page || 1;
+            const pages = p.pages || 1;
+            const within = p.phase === 'ocr' ? (p.progress || 0) : p.phase === 'rendering' ? 0.15 : 0;
+            const pct = ((page - 1 + within) / pages) * 100;
+            if (p.phase === 'ocr') {
+              setProgress(`Page ${page}/${pages} · scanning text ${Math.round((p.progress || 0) * 100)}%`, pct);
+            } else if (p.phase === 'rendering') {
+              setProgress(`Page ${page}/${pages} · rendering for OCR…`, pct);
+            } else if (p.phase === 'ocr-failed') {
+              setProgress(`Page ${page}/${pages} · OCR failed (${p.message || 'unknown'}), keeping text layer`, pct);
+            } else {
+              setProgress(`Page ${page}/${pages} · reading text layer…`, pct);
+            }
+          },
+        });
+        current = { name: `${baseName(file.name)}-text.txt`, text: result.text };
+        out.value = result.text;
+        syncButtons();
+        const pages = `${result.pages} page${result.pages === 1 ? '' : 's'}`;
+        const ocrNote = result.ocrPages ? ` · OCR on ${result.ocrPages}` : '';
+        setProgress(`Done · ${pages} · ${result.chars.toLocaleString()} chars${ocrNote}`, 100);
+        if (result.text) {
+          addResult(current.name, new TextEncoder().encode(result.text), 'text/plain');
+          toast('Text extracted - see Results');
+        } else {
+          toast('No text found. Try enabling OCR or another language.');
+        }
+      } catch (err) {
+        setProgress('Extraction failed: ' + (err && err.message ? err.message : err), 0);
+        toast('PDF text extraction failed');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('pdf-text-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(out.value);
+        toast('Text copied to clipboard');
+      } catch {
+        out.select();
+        toast('Clipboard blocked - the text is selected, press Ctrl+C');
+      }
+    });
+    $('pdf-text-dl').addEventListener('click', () => {
+      if (!current) return;
+      const blob = new Blob([current.text], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = current.name;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    });
+    $('pdf-text-speak').addEventListener('click', () => {
+      if (!out.value) return;
+      if (typeof window.__ttsSpeakText === 'function') window.__ttsSpeakText(out.value);
+    });
+    syncButtons();
     return;
   }
 
@@ -960,7 +1077,7 @@ function renderResults() {
   }
   wrap.innerHTML = state.results.map((r) => `
     <div class="audio-result">
-      <span class="af-icon">📄</span>
+      <span class="af-icon">${/^text\//.test(r.mime) ? '📝' : '📄'}</span>
       <span class="ar-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
       <span class="ar-meta">${formatBytes(r.size)}</span>
       <span class="ar-actions">
