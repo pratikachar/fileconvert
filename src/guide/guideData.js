@@ -192,7 +192,7 @@ export const GUIDE = Object.freeze([
     features: [
       'JSON format / minify, Base64 and URL encode/decode, JWT decode.',
       'Password generator, word count, line diff and Markdown preview.',
-      'Translate: local OPUS-MT translation across 16 languages, including Hindi, Bengali, Spanish, French, German, Arabic, Chinese, Japanese, Tamil, Telugu, Marathi, Gujarati and Urdu.',
+      'Translate: local OPUS-MT translation across 16 languages, including Hindi, Bengali, Spanish, French, German, Arabic, Chinese, Japanese, Tamil, Telugu, Marathi, Gujarati and Urdu. From is set to Auto-detect by default: the source language is recognised from its script and common words, and the target switches to English (or Hindi) if both sides match.',
       'Barcodes (CODE128 / EAN-13), unit conversion, timestamp conversion, regex tester and colour converter.',
       'Translations can be sent straight to Voice with "Speak this".',
     ],

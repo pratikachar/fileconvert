@@ -13,6 +13,7 @@ import {
 import {
   TRANSLATOR_LANGS, planTranslation, describePlan, planModelCount,
   translateText, translatorCache, clearTranslatorCache, MODEL_MB,
+  detectSourceLanguage, langName,
 } from './translator.js';
 
 const $ = (id) => document.getElementById(id);
@@ -218,12 +219,14 @@ function renderTextPanel() {
   }
 
   if (t === 'translate') {
-    const opts = (sel) => TRANSLATOR_LANGS.map((l) =>
-      `<option value="${l.code}"${l.code === sel ? ' selected' : ''}>${l.name}</option>`).join('');
+    const opts = (sel, allowAuto = false) =>
+      (allowAuto ? `<option value="auto"${sel === 'auto' ? ' selected' : ''}>🌐 Auto-detect</option>` : '') +
+      TRANSLATOR_LANGS.map((l) =>
+        `<option value="${l.code}"${l.code === sel ? ' selected' : ''}>${l.name}</option>`).join('');
     el.innerHTML = `
       <div class="tr-row">
         <div class="tr-col"><label class="control-label" for="tt-tr-from">From</label>
-          <select id="tt-tr-from" class="form-select">${opts('en')}</select></div>
+          <select id="tt-tr-from" class="form-select">${opts('auto', true)}</select></div>
         <button type="button" class="btn-secondary btn-mini tr-swap" id="tt-tr-swap" aria-label="Swap languages" title="Swap languages">⇄</button>
         <div class="tr-col"><label class="control-label" for="tt-tr-to">To</label>
           <select id="tt-tr-to" class="form-select">${opts('hi')}</select></div>
@@ -250,13 +253,36 @@ function renderTextPanel() {
       <div class="editor-actions"><button type="button" class="btn-secondary btn-mini" id="tt-tr-models">Manage downloaded models</button></div>
       <div class="field-hint" id="tt-tr-cache"></div>`;
 
+    let detectedSource = null;
+    const resolveSource = () => {
+      if ($('tt-tr-from').value !== 'auto') return $('tt-tr-from').value;
+      const code = detectSourceLanguage($('tt-tr-in').value);
+      return code && TRANSLATOR_LANGS.some((l) => l.code === code) ? code : null;
+    };
     const syncRoute = () => {
-      const from = $('tt-tr-from').value;
+      const auto = $('tt-tr-from').value === 'auto';
+      const from = resolveSource();
       const to = $('tt-tr-to').value;
-      const plan = planTranslation(from, to);
-      $('tt-tr-route').textContent = describePlan(plan, from, to) +
-        (plan && plan.length ? ` · ${planModelCount(plan) * MODEL_MB} MB download once` : '');
+      detectedSource = auto ? from : null;
       const go = $('tt-tr-go');
+      if (auto && !from) {
+        $('tt-tr-route').textContent = $('tt-tr-in').value.trim()
+          ? 'Could not detect the source language — pick it from the From list.'
+          : 'Auto-detect: paste text and the language is recognised from its script and common words.';
+        if (go) go.disabled = !$('tt-tr-in').value.trim();
+        return null;
+      }
+      if (from === to) {
+        $('tt-tr-route').textContent = auto
+          ? `Detected ${langName(from)} · target is the same, so Translate will switch it to ${from === 'en' ? 'Hindi' : 'English'}.`
+          : 'Pick two different languages.';
+        if (go) go.disabled = !auto;
+        return null;
+      }
+      const plan = planTranslation(from, to);
+      const prefix = auto ? `Detected ${langName(from)} · ` : '';
+      $('tt-tr-route').textContent = prefix + describePlan(plan, from, to) +
+        (plan && plan.length ? ` · ${planModelCount(plan) * MODEL_MB} MB download once` : '');
       if (go) go.disabled = !plan || !plan.length;
       return plan;
     };
@@ -282,13 +308,19 @@ function renderTextPanel() {
       }
     };
 
-    $('tt-tr-in').addEventListener('input', () => { $('tt-tr-len').textContent = $('tt-tr-in').value.length; });
+    $('tt-tr-in').addEventListener('input', () => {
+      $('tt-tr-len').textContent = $('tt-tr-in').value.length;
+      if ($('tt-tr-from').value === 'auto') syncRoute();
+    });
     $('tt-tr-from').addEventListener('change', syncRoute);
     $('tt-tr-to').addEventListener('change', syncRoute);
     $('tt-tr-swap').addEventListener('click', () => {
-      const f = $('tt-tr-from').value;
-      $('tt-tr-from').value = $('tt-tr-to').value;
-      $('tt-tr-to').value = f;
+      const from = $('tt-tr-from').value;
+      const to = $('tt-tr-to').value;
+      $('tt-tr-from').value = to;
+      $('tt-tr-to').value = from === 'auto'
+        ? (detectedSource && detectedSource !== to ? detectedSource : (to === 'en' ? 'hi' : 'en'))
+        : from;
       syncRoute();
     });
     $('tt-tr-clear').addEventListener('click', () => {
@@ -298,10 +330,20 @@ function renderTextPanel() {
       $('tt-tr-progress').classList.add('hidden');
     });
     $('tt-tr-go').addEventListener('click', async () => {
-      const from = $('tt-tr-from').value;
-      const to = $('tt-tr-to').value;
+      const auto = $('tt-tr-from').value === 'auto';
+      let from = resolveSource();
+      let to = $('tt-tr-to').value;
       const text = $('tt-tr-in').value;
       if (!text.trim()) { setStatus('Type or paste some text first.', 0); return; }
+      if (auto && !from) {
+        setStatus('Could not detect the source language — pick it from the From list.', 0);
+        return;
+      }
+      if (from === to) {
+        to = to === 'en' ? 'hi' : 'en';
+        $('tt-tr-to').value = to;
+        toast(`Detected ${langName(from)} — target switched to ${langName(to)}`);
+      }
       const plan = syncRoute();
       if (!plan || !plan.length) { setStatus('Pick two different supported languages.', 0); return; }
       const t0 = performance.now();
@@ -335,7 +377,7 @@ function renderTextPanel() {
       const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `translation-${$('tt-tr-from').value}-${$('tt-tr-to').value}.txt`;
+      a.download = `translation-${detectedSource || $('tt-tr-from').value}-${$('tt-tr-to').value}.txt`;
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);

@@ -13,6 +13,7 @@ import {
   splitChunks,
   splitParagraphs,
   langName,
+  detectSourceLanguage,
 } from '../src/texttools/translator.js';
 import { TEXT_TOOLS } from '../src/texttools/textTab.js';
 
@@ -113,6 +114,36 @@ const single = (p) => (p && p.length === 1 ? p[0] : null);
   check('paragraphs: split on blank lines', JSON.stringify(paras) === JSON.stringify(['One', 'Two', 'Three']), JSON.stringify(paras));
   check('paragraphs: single line', splitParagraphs('only').length === 1);
   check('paragraphs: whitespace only', splitParagraphs(' \n\n ').length === 0);
+}
+
+{
+  const cases = [
+    ['', null],
+    ['12345 !!!', null],
+    ['Hello, how are you today?', 'en'],
+    ['Hola, ¿cómo estás?', 'es'],
+    ['Bonjour, comment allez-vous ?', 'fr'],
+    ['Guten Tag, wie geht es dir?', 'de'],
+    ['Ciao, come stai?', 'it'],
+    ['नमस्ते, आप कैसे हैं?', 'hi'],
+    ['नमस्कार, तुम्ही कसे आहात?', 'mr'],
+    ['مرحبا، كيف حالك؟', 'ar'],
+    ['اردو زبان میں خوش آمدید', 'ur'],
+    ['আপনি কেমন আছেন?', 'bn'],
+    ['வணக்கம், எப்படி இருக்கிறீர்கள்?', 'ta'],
+    ['నమస్కారం, మీరు ఎలా ఉన్నారు?', 'te'],
+    ['નમસ્તે, તમે કેમ છો?', 'gu'],
+    ['Привет, как дела?', 'ru'],
+    ['你好，你今天怎么样？', 'zh'],
+    ['こんにちは、お元気ですか？', 'ja'],
+  ];
+  const known = new Set(TRANSLATOR_LANGS.map((l) => l.code));
+  for (const [text, expected] of cases) {
+    const got = detectSourceLanguage(text);
+    check(`detect: ${expected || 'none'} <- ${text.slice(0, 18)}`, got === expected, `got ${got}`);
+  }
+  check('detect: every result is routable', cases.every(([, code]) => code === null || known.has(code)));
+  check('detect: accented English stays English', detectSourceLanguage('A café in the city.') === 'en');
 }
 
 {

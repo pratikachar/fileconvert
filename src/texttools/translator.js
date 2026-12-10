@@ -177,6 +177,93 @@ export function splitParagraphs(text) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Source-language auto-detection                                     */
+/* ------------------------------------------------------------------ */
+
+// Devanagari is shared by Hindi and Marathi; a handful of function words is
+// enough to tell them apart on normal prose. Same idea for Arabic vs Urdu.
+const MARATHI_WORDS = /(आहे|आहेत|मराठी|काय|नाही|आणि|तुम्ही|मला|झाले|करा)/;
+const URDU_CHARS = /[\u067E\u0686\u0698\u06AF\u06BA\u06BE\u06D2]/; // پ چ ژ گ ں ھ ے
+
+const LATIN_HINTS = [
+  {
+    code: 'es',
+    chars: /[ñ¿¡]/g,
+    words: /\b(el|la|los|las|una|que|es|para|con|por|del|hola|gracias|está|cómo|muy|pero|buenos|días)\b/gi,
+  },
+  {
+    code: 'fr',
+    chars: /[àâçèêëîïôûùüÿœ]/g,
+    words: /\b(le|la|les|des|une|est|et|pour|avec|dans|que|qui|sur|pas|bonjour|merci|très|comment|vous)\b/gi,
+  },
+  {
+    code: 'de',
+    chars: /[äöüß]/g,
+    words: /\b(der|die|das|und|ist|ein|eine|mit|für|auf|nicht|sich|hallo|danke|wie|sehr|geht|dir)\b/gi,
+  },
+  {
+    code: 'it',
+    chars: /[ìòù]/g,
+    words: /\b(il|lo|gli|una|che|è|e|per|con|non|ciao|grazie|come|questo|molto|sono|stai)\b/gi,
+  },
+];
+
+const ENGLISH_HINTS =
+  /\b(the|a|an|this|that|these|those|is|are|am|was|were|and|or|but|of|to|in|on|at|for|with|from|by|as|it|i|you|he|she|we|they|my|your|not|no|yes|have|has|had|do|does|did|can|will|would|should|could|what|when|where|who|how|why|hello|hi|thanks|please)\b/gi;
+
+function detectLatin(src) {
+  const english = (src.match(ENGLISH_HINTS) || []).length;
+  let best = { code: 'en', score: 0 };
+  for (const hint of LATIN_HINTS) {
+    const chars = (src.match(hint.chars) || []).length;
+    const words = (src.match(hint.words) || []).length;
+    const score = chars * 1.5 + words - english * 1.2;
+    if (score > best.score) best = { code: hint.code, score };
+  }
+  return best.score >= 2 ? best.code : 'en';
+}
+
+/**
+ * Guess the source language of a text sample, returning a translator language
+ * code (or null when there are no letters). Unsupported-but-recognisable
+ * languages (e.g. Portuguese) are returned as their code so the UI can say so
+ * instead of silently translating them as English.
+ */
+export function detectSourceLanguage(text) {
+  const src = String(text || '');
+  const letters = src.match(/\p{L}/gu) || [];
+  if (!letters.length) return null;
+  const total = letters.length;
+  const count = (re) => (src.match(re) || []).length;
+
+  // Japanese first: kana is decisive even when the text is mostly kanji.
+  if (count(/[\u3040-\u30FF]/g) / total >= 0.15) return 'ja';
+
+  const scripts = [
+    ['bn', /[\u0980-\u09FF]/g],
+    ['gu', /[\u0A80-\u0AFF]/g],
+    ['ta', /[\u0B80-\u0BFF]/g],
+    ['te', /[\u0C00-\u0C7F]/g],
+    ['ru', /[\u0400-\u04FF]/g],
+    ['zh', /[\u4E00-\u9FFF]/g],
+  ];
+  let best = { code: null, ratio: 0.2 };
+  for (const [code, re] of scripts) {
+    const ratio = count(re) / total;
+    if (ratio > best.ratio) best = { code, ratio };
+  }
+
+  // Languages that share a script need a little extra evidence.
+  const deva = count(/[\u0900-\u097F]/g) / total;
+  if (deva >= 0.2) return MARATHI_WORDS.test(src) ? 'mr' : 'hi';
+  const arabic = count(/[\u0600-\u06FF]/g) / total;
+  if (arabic >= 0.2) return URDU_CHARS.test(src) ? 'ur' : 'ar';
+
+  if (best.code) return best.code;
+  return detectLatin(src);
+}
+
+/* ------------------------------------------------------------------ */
 /* Browser-only model execution                                       */
 /* ------------------------------------------------------------------ */
 
