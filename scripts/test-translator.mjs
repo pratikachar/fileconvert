@@ -12,6 +12,7 @@ import {
   describePlan,
   splitChunks,
   splitParagraphs,
+  splitSentencePieces,
   langName,
   detectSourceLanguage,
 } from '../src/texttools/translator.js';
@@ -117,11 +118,29 @@ const single = (p) => (p && p.length === 1 ? p[0] : null);
 }
 
 {
+  const two = splitSentencePieces('Hi, buddy, how are you? I want to translate this text.');
+  check('sentences: multilingual pieces split per sentence', two.length === 2, JSON.stringify(two));
+  check('sentences: keeps the question mark', two[0] === 'Hi, buddy, how are you?');
+  check('sentences: single sentence untouched', splitSentencePieces('Only one sentence.').length === 1);
+  const deva = splitSentencePieces('पहला वाक्य। दूसरा वाक्य।');
+  check('sentences: Devanagari danda', deva.length === 2, JSON.stringify(deva));
+  const long = splitSentencePieces('word '.repeat(120));
+  check('sentences: long sentence still chunked', long.length > 1 && long.every((c) => c.length <= 420));
+}
+
+{
   const cases = [
     ['', null],
     ['12345 !!!', null],
     ['Hello, how are you today?', 'en'],
     ['Hola, ¿cómo estás?', 'es'],
+    ['Hola amigo', 'es'],
+    ['Quiero traducir este texto al bengalí', 'es'],
+    ['No entiendo nada', 'es'],
+    ['Me gusta mucho este lugar', 'es'],
+    ['Buenas tardes, señor García', 'es'],
+    ['I love the warm sun', 'en'],
+    ['No problem', 'en'],
     ['Bonjour, comment allez-vous ?', 'fr'],
     ['Guten Tag, wie geht es dir?', 'de'],
     ['Ciao, come stai?', 'it'],

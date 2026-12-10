@@ -176,6 +176,20 @@ export function splitParagraphs(text) {
     .filter(Boolean);
 }
 
+/**
+ * Split a paragraph into sentence-sized pieces (then chunks long sentences).
+ * Multilingual OPUS-MT checkpoints (`opus-mt-en-mul` / `opus-mt-mul-en`) can
+ * stop early on a multi-sentence line when the intermediate contains an odd
+ * name or typo; feeding one sentence at a time keeps every sentence.
+ */
+export function splitSentencePieces(text) {
+  const src = String(text || '').trim();
+  if (!src) return [];
+  const sentences =
+    src.match(/[^.!?。！？।]+[.!?。！？।]+["')\]]*|[^.!?。！？।]+$/g) || [src];
+  return sentences.flatMap((sentence) => splitChunks(sentence.trim()));
+}
+
 /* ------------------------------------------------------------------ */
 /* Source-language auto-detection                                     */
 /* ------------------------------------------------------------------ */
@@ -185,42 +199,104 @@ export function splitParagraphs(text) {
 const MARATHI_WORDS = /(आहे|आहेत|मराठी|काय|नाही|आणि|तुम्ही|मला|झाले|करा)/;
 const URDU_CHARS = /[\u067E\u0686\u0698\u06AF\u06BA\u06BE\u06D2]/; // پ چ ژ گ ں ھ ے
 
-const LATIN_HINTS = [
-  {
-    code: 'es',
-    chars: /[ñ¿¡]/g,
-    words: /\b(el|la|los|las|una|que|es|para|con|por|del|hola|gracias|está|cómo|muy|pero|buenos|días)\b/gi,
-  },
-  {
-    code: 'fr',
-    chars: /[àâçèêëîïôûùüÿœ]/g,
-    words: /\b(le|la|les|des|une|est|et|pour|avec|dans|que|qui|sur|pas|bonjour|merci|très|comment|vous)\b/gi,
-  },
-  {
-    code: 'de',
-    chars: /[äöüß]/g,
-    words: /\b(der|die|das|und|ist|ein|eine|mit|für|auf|nicht|sich|hallo|danke|wie|sehr|geht|dir)\b/gi,
-  },
-  {
-    code: 'it',
-    chars: /[ìòù]/g,
-    words: /\b(il|lo|gli|una|che|è|e|per|con|non|ciao|grazie|come|questo|molto|sono|stai)\b/gi,
-  },
-];
+// Latin-script word lists. Detection splits text into words (so accents are
+// safe) and scores each language by the number of function/content words it
+// recognises. English is the fallback, and shared words ("no", "la", "in",
+// "me", "son", "come"...) naturally tie back to English.
+const latinWords = (words) => new Set(words.trim().split(/\s+/));
 
-const ENGLISH_HINTS =
-  /\b(the|a|an|this|that|these|those|is|are|am|was|were|and|or|but|of|to|in|on|at|for|with|from|by|as|it|i|you|he|she|we|they|my|your|not|no|yes|have|has|had|do|does|did|can|will|would|should|could|what|when|where|who|how|why|hello|hi|thanks|please)\b/gi;
+const LATIN_WORDS = {
+  en: latinWords(`
+    the a an this that these those is are am was were be been being and or but
+    of to in on at for with from by as it its i you he she we they me him her us
+    them my your his our their not no yes have has had do does did can could
+    will would should shall may might must what when where who whom why how
+    hello hi hey thanks thank please today tomorrow yesterday now always never
+    here there very also just some any all more most much many few little good
+    bad life text message language english spanish french german italian
+    bengali hindi help need want like place house dog cat beach hot cold time
+    work meeting important translate translation computer phone document email
+    water food son die come
+  `),
+  es: latinWords(`
+    el la los las un una unos unas de del al a que y o pero en con por para sin
+    sobre entre es son está están era ser soy eres somos hay ha han he has tengo
+    tienes tiene tenemos quiero quieres quiere queremos puedes puede podemos
+    como cómo qué quien quién donde dónde cuando cuándo muy más menos también no
+    sí se su sus mi mis tu tus nuestro nuestra este esta estos estas ese esa eso
+    esto hola buenos buenas días tardes noches gracias señor señora amigo amiga
+    mucho mucha poco aquí allí hoy mañana ayer ahora siempre nunca vida texto
+    mensaje idioma español bengalí ayuda necesito necesitas necesita gusta
+    gustan lugar casa perro gato playa calor frío tiempo trabajo reunión
+    importante favor traducción traducir prueba estación teléfono documento
+    correo agua comida vamos playa entiendo entiendes entiende entendemos nada
+    sé sabes sabe sabemos puedo puedes podemos estoy estás estamos están estaba
+    estaban voy vas va vamos van tengo tienes tiene tenemos tienen quiero
+    quieres quiere queremos quieren necesitamos gusta gustan
+  `),
+  fr: latinWords(`
+    le la les un une des du de et ou mais est sont être été suis es avons avez
+    ont ai as je tu il elle on nous vous ils elles mon ma mes ton ta tes son sa
+    ses notre votre leur ce cette ces cet qui que quoi dont où quand comment
+    pourquoi pour avec sans sous sur dans entre chez pas ne plus très aussi oui
+    non bonjour salut merci plaît monsieur madame ami amie beaucoup peu ici là
+    aujourd hui demain hier maintenant toujours jamais vie texte message langue
+    français espagnol anglais traduire voudrais veux besoin aide ordinateur
+    téléphone maison chien chat plage chaud froid temps travail réunion
+    important comprends comprend comprenez rien sais savez sait suis sommes êtes
+    vais vas va allons allez vont peux pouvez peut pouvons veut voulons voulez
+  `),
+  de: latinWords(`
+    der die das den dem des ein eine einen einem einer und oder aber ist sind
+    sein bin bist war waren habe hast hat haben ich du er sie es wir ihr mein
+    meine dein deine dieser diese dieses wer was wie wann wo warum für mit ohne
+    auf unter über in aus bei von zu zum zur nicht kein keine sehr auch ja nein
+    hallo guten tag morgen danke bitte herr frau freund viel wenig hier dort
+    heute gestern jetzt immer nie leben text nachricht sprache deutsch englisch
+    übersetzen brauche hilfe computer telefon haus hund katze strand zeit
+    arbeit treffen wichtig warm kalt verstehe verstehst versteht nichts weiß
+    weißt wissen kann kannst können möchte möchten will wollen
+  `),
+  it: latinWords(`
+    il lo la i gli le un uno una di del della dei degli delle e ed o ma è sono
+    essere ho hai ha abbiamo avete hanno io tu lui lei noi voi loro mio mia miei
+    tuo tua suo sua questo questa questi queste quello quella che chi cosa dove
+    quando come perché per con senza su sotto tra fra non no sì molto poco anche
+    già ancora qui là oggi domani ieri adesso sempre mai ciao buongiorno
+    buonasera grazie prego signore signora amico amica vita testo messaggio
+    lingua italiano spagnolo inglese tradurre voglio vuoi bisogno aiuto computer
+    telefono casa cane gatto spiaggia caldo freddo tempo lavoro riunione
+    importante capisco capisci capisce niente so sai sa sappiamo posso puoi può
+    possiamo voglio vuole vogliamo
+  `),
+};
+
+const LATIN_CODES = ['en', 'es', 'fr', 'de', 'it'];
 
 function detectLatin(src) {
-  const english = (src.match(ENGLISH_HINTS) || []).length;
-  let best = { code: 'en', score: 0 };
-  for (const hint of LATIN_HINTS) {
-    const chars = (src.match(hint.chars) || []).length;
-    const words = (src.match(hint.words) || []).length;
-    const score = chars * 1.5 + words - english * 1.2;
-    if (score > best.score) best = { code: hint.code, score };
+  const words = src.toLowerCase().match(/\p{L}+/gu) || [];
+  const scores = Object.fromEntries(LATIN_CODES.map((code) => [code, 0]));
+  for (const word of words) {
+    for (const code of LATIN_CODES) {
+      if (LATIN_WORDS[code].has(word)) scores[code]++;
+    }
   }
-  return best.score >= 2 ? best.code : 'en';
+
+  let top = 0;
+  let winners = [];
+  for (const code of LATIN_CODES) {
+    if (scores[code] > top) {
+      top = scores[code];
+      winners = [code];
+    } else if (scores[code] === top && top > 0) {
+      winners.push(code);
+    }
+  }
+  if (!top) return 'en';
+  // A shared-word tie (often with English) is not evidence: stay English. A
+  // unique non-English winner is a real signal even from one distinctive word.
+  if (winners.length === 1 && winners[0] !== 'en') return winners[0];
+  return 'en';
 }
 
 /**
@@ -324,13 +400,21 @@ async function getPipeline(model, onProgress) {
   return pipeCache.get(model);
 }
 
+function piecesFor(stepPlan, paragraph) {
+  // The multilingual checkpoints are fragile with multi-sentence input, so
+  // translate them sentence by sentence. Dedicated pairs keep paragraph context.
+  return stepPlan.kind === 'en-mul' || stepPlan.kind === 'mul-en'
+    ? splitSentencePieces(paragraph)
+    : splitChunks(paragraph);
+}
+
 async function runStep(stepPlan, paragraphs, onProgress, stepIndex, stepCount) {
   const pipe = await getPipeline(stepPlan.model, onProgress);
   const next = [];
   let done = 0;
-  const total = paragraphs.reduce((n, p) => n + splitChunks(p).length, 0) || 1;
+  const total = paragraphs.reduce((n, p) => n + piecesFor(stepPlan, p).length, 0) || 1;
   for (const para of paragraphs) {
-    const pieces = splitChunks(para);
+    const pieces = piecesFor(stepPlan, para);
     const outs = [];
     for (const piece of pieces) {
       const input = stepPlan.token ? `${stepPlan.token} ${piece}` : piece;
@@ -375,7 +459,8 @@ export async function translateText(text, from, to, onProgress = () => {}) {
       percent: 0,
       file: plan[i].model,
     });
-    paragraphs = await runStep(plan[i], paragraphs, onProgress, i, plan.length);
+    const report = (p) => onProgress({ step: i + 1, steps: plan.length, ...p });
+    paragraphs = await runStep(plan[i], paragraphs, report, i, plan.length);
     if (!paragraphs.length) break;
   }
   return paragraphs.join('\n\n');
