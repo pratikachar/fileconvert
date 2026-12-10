@@ -5,10 +5,13 @@
  * so nothing ticks (or beeps) in the background after you leave.
  */
 import {
-  formatHMS, monthGrid, MONTHS, worldClock,
+  formatHMS, monthGrid, MONTHS,
+  zoneClock, localZone, zoneMeta, zoneOffset, validTimeZone,
+  searchZones, nearestZone, listZones, mapPoint, lonLatFromMap, nightPath,
   lookupCity, getWeather, createCalc,
   CURRENCIES, getRatesCached, convertMoney, rateSourceLabel,
 } from './daily.js';
+import { WORLD_MAP } from './worldMap.js';
 import { revealPanel } from '../utils/scrollPanel.js';
 
 const $ = (id) => document.getElementById(id);
@@ -107,28 +110,434 @@ function renderDailyTools() {
   ).join('');
 }
 
+/* ---------------- interactive world clock ---------------- */
+
+const CLOCK_PINS_KEY = 'ffx-daily-clocks-v1';
+const MAX_CLOCK_PINS = 24;
+const DEFAULT_PIN_ZONES = ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'];
+let zoneOptionsCache = null;
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function loadClockPins() {
+  const fallback = () => DEFAULT_PIN_ZONES.map((tz) => {
+    const m = zoneMeta(tz);
+    return { tz, city: m.city, country: m.country };
+  });
+  try {
+    const raw = localStorage.getItem(CLOCK_PINS_KEY);
+    if (!raw) return fallback();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback();
+    const seen = new Set();
+    const out = [];
+    for (const item of parsed) {
+      const tz = typeof item === 'string' ? item : item && item.tz;
+      if (!tz || seen.has(tz) || !validTimeZone(tz)) continue;
+      seen.add(tz);
+      const meta = zoneMeta(tz);
+      out.push({
+        tz,
+        city: (item && item.city) || meta.city,
+        country: (item && item.country) || meta.country,
+        noMap: !!(item && item.noMap),
+      });
+    }
+    return out;
+  } catch {
+    return fallback();
+  }
+}
+
+function saveClockPins(pins) {
+  try { localStorage.setItem(CLOCK_PINS_KEY, JSON.stringify(pins)); } catch { /* private mode */ }
+}
+
+function zoneDaySuffix(z) {
+  return z.dayDiff === 1 ? ' - tomorrow' : z.dayDiff === -1 ? ' - yesterday' : '';
+}
+
+function renderClock(el) {
+  const pins = loadClockPins();
+  const localTz = localZone();
+  let selected = null;
+  let nightAt = 0;
+  let sugItems = [];
+  let sugIndex = -1;
+
+  const grid = (() => {
+    const lines = [];
+    for (let lon = -150; lon < 180; lon += 30) {
+      const a = mapPoint(lon, 90);
+      const b = mapPoint(lon, -90);
+      lines.push(`M${a.x} ${a.y}L${b.x} ${b.y}`);
+    }
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const a = mapPoint(-180, lat);
+      const b = mapPoint(180, lat);
+      lines.push(`M${a.x} ${a.y}L${b.x} ${b.y}`);
+    }
+    return lines.join('');
+  })();
+
+  const zoneOptions = zoneOptionsCache || (zoneOptionsCache = (() => {
+    const groups = new Map();
+    for (const tz of listZones()) {
+      const region = tz.includes('/') ? tz.split('/')[0] : 'Other';
+      if (!groups.has(region)) groups.set(region, []);
+      groups.get(region).push(tz);
+    }
+    const order = ['Africa', 'America', 'Antarctica', 'Arctic', 'Asia', 'Atlantic', 'Australia', 'Europe', 'Indian', 'Pacific', 'Etc', 'Other'];
+    const rank = (r) => { const i = order.indexOf(r); return i < 0 ? 99 : i; };
+    return [...groups.entries()]
+      .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+      .map(([region, zones]) => `<optgroup label="${escapeHtml(region)}">${zones
+        .map((tz) => `<option value="${escapeHtml(tz)}">${escapeHtml(tz)}</option>`).join('')}</optgroup>`)
+      .join('');
+  })());
+
+  el.innerHTML = `
+    <div class="dy-clock-head">
+      <div id="dy-clock-big" class="dy-clock-big">--:--:--</div>
+      <div id="dy-clock-date" class="dy-clock-date"></div>
+      <div id="dy-clock-local" class="dy-clock-local"></div>
+    </div>
+    <div class="dy-search">
+      <input type="search" id="dy-clock-q" class="form-input" placeholder="Search any city, country or time zone" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-label="Search a city or time zone" aria-expanded="false" aria-controls="dy-clock-sug" />
+      <div id="dy-clock-sug" class="dy-sug" role="listbox" hidden></div>
+    </div>
+    <div class="dy-map-card">
+      <svg id="dy-map" class="dy-map" viewBox="0 0 1000 500" role="img" aria-label="World map. Click a region to see its local time.">
+        <rect x="0" y="0" width="1000" height="500" class="dy-map-sea"></rect>
+        <path class="dy-map-grid" d="${grid}"></path>
+        <path class="dy-map-land" d="${WORLD_MAP.path}"></path>
+        <path id="dy-map-night" class="dy-map-night" d=""></path>
+        <g id="dy-map-dots"></g>
+        <circle id="dy-map-marker" class="dy-map-marker" r="8" style="display:none"></circle>
+      </svg>
+      <div class="dy-map-hint">
+        <span id="dy-map-label">Tap the map to pick a place.</span>
+        <button type="button" class="btn-secondary btn-mini" id="dy-clock-local-btn">My location</button>
+      </div>
+    </div>
+    <div id="dy-clock-selected" class="dy-sel" hidden></div>
+    <details class="dy-zone-pick">
+      <summary>Browse all ${listZones().length} time zones</summary>
+      <select id="dy-clock-zone" class="form-input" aria-label="Choose any time zone">
+        <option value="">Choose a time zone...</option>
+        ${zoneOptions}
+      </select>
+    </details>
+    <div class="dy-list-head">
+      <span>My clocks</span>
+      <span class="field-hint" id="dy-clock-count"></span>
+    </div>
+    <div id="dy-world" class="dy-pins"></div>
+    <p class="field-hint">Pins stay in this browser. Times use your device's built-in IANA time-zone data, so daylight saving is handled automatically.</p>`;
+
+  const svg = $('dy-map');
+  const nightEl = $('dy-map-night');
+  const marker = $('dy-map-marker');
+  const dotsEl = $('dy-map-dots');
+  const pinsEl = $('dy-world');
+  const selectedEl = $('dy-clock-selected');
+  const mapLabel = $('dy-map-label');
+  const searchInput = $('dy-clock-q');
+  const sugEl = $('dy-clock-sug');
+
+  const updateSelectedTime = (now = new Date()) => {
+    if (!selected) return;
+    const z = zoneClock(selected.tz, now);
+    const timeEl = $('dy-sel-time');
+    if (!timeEl) return;
+    timeEl.textContent = z.time;
+    $('dy-sel-date').textContent = `${z.date}${zoneDaySuffix(z)}`;
+    $('dy-sel-off').textContent = z.offsetLabel;
+  };
+
+  const updatePinTimes = (now = new Date()) => {
+    pins.forEach((p, i) => {
+      const z = zoneClock(p.tz, now);
+      const timeEl = $(`dy-pin-t-${i}`);
+      if (!timeEl) return;
+      timeEl.textContent = z.time;
+      $(`dy-pin-d-${i}`).textContent = `${z.date}${zoneDaySuffix(z)}`;
+      $(`dy-pin-o-${i}`).textContent = z.offsetLabel;
+    });
+  };
+
+  const placeMarker = () => {
+    if (!selected || selected.noMap) { marker.style.display = 'none'; return; }
+    const meta = zoneMeta(selected.tz);
+    const lat = selected.lat != null ? selected.lat : meta.lat;
+    const lon = selected.lon != null ? selected.lon : meta.lon;
+    if (lat == null || lon == null) { marker.style.display = 'none'; return; }
+    const p = mapPoint(lon, lat);
+    marker.setAttribute('cx', p.x);
+    marker.setAttribute('cy', p.y);
+    marker.style.display = '';
+  };
+
+  const renderSelected = () => {
+    if (!selected) {
+      selectedEl.hidden = true;
+      selectedEl.innerHTML = '';
+      mapLabel.textContent = 'Tap the map to pick a place.';
+      placeMarker();
+      return;
+    }
+    const pinned = pins.some((p) => p.tz === selected.tz);
+    selectedEl.hidden = false;
+    selectedEl.innerHTML = `
+      <div class="dy-sel-top">
+        <div class="dy-sel-place">
+          <span class="dy-sel-name">${escapeHtml(selected.city)}</span>
+          <span class="dy-sel-where">${escapeHtml(selected.country || selected.tz)}</span>
+        </div>
+        <span class="dy-off" id="dy-sel-off"></span>
+      </div>
+      <div class="dy-sel-time" id="dy-sel-time">--:--:--</div>
+      <div class="dy-sel-date" id="dy-sel-date"></div>
+      <div class="dy-sel-actions">
+        <button type="button" class="btn-primary btn-mini" id="dy-sel-pin">${pinned ? 'Unpin' : 'Pin clock'}</button>
+        <button type="button" class="btn-secondary btn-mini" id="dy-sel-close">Close</button>
+      </div>`;
+    $('dy-sel-pin').addEventListener('click', () => togglePin(selected));
+    $('dy-sel-close').addEventListener('click', () => { selected = null; renderSelected(); });
+    if (selected.distanceKm != null && selected.distanceKm > 0) {
+      mapLabel.textContent = `Closest clock: ${selected.city}${selected.country ? ', ' + selected.country : ''} - about ${Math.round(selected.distanceKm)} km from your tap.`;
+    } else {
+      mapLabel.textContent = `Showing ${selected.city}${selected.country ? ', ' + selected.country : ''}.`;
+    }
+    placeMarker();
+    updateSelectedTime();
+  };
+
+  const renderPins = () => {
+    $('dy-clock-count').textContent = pins.length ? `${pins.length} pinned` : '';
+    if (!pins.length) {
+      pinsEl.innerHTML = '<p class="dy-empty">No clocks pinned. Search a city or tap the map, then press Pin clock.</p>';
+      return;
+    }
+    pinsEl.innerHTML = pins.map((p, i) => `
+      <div class="dy-pin">
+        <button type="button" class="dy-pin-main" data-pin="${i}" title="Show ${escapeHtml(p.city)} on the map">
+          <span class="dy-pin-name">${escapeHtml(p.city)}</span>
+          <span class="dy-pin-country">${escapeHtml(p.country || p.tz)}</span>
+        </button>
+        <span class="dy-pin-time" id="dy-pin-t-${i}">--:--:--</span>
+        <span class="dy-pin-meta"><span id="dy-pin-d-${i}"></span><span id="dy-pin-o-${i}" class="dy-off"></span></span>
+        <button type="button" class="dy-pin-del" data-del="${i}" aria-label="Remove ${escapeHtml(p.city)}">&#10005;</button>
+      </div>`).join('');
+    updatePinTimes();
+  };
+
+  const renderDots = () => {
+    const seen = new Set();
+    const parts = [];
+    for (const p of pins) {
+      if (seen.has(p.tz)) continue;
+      seen.add(p.tz);
+      if (p.noMap) continue;
+      const meta = zoneMeta(p.tz);
+      if (meta.lat == null) continue;
+      const pt = mapPoint(meta.lon, meta.lat);
+      parts.push(`<circle class="dy-map-dot" data-zone="${escapeHtml(p.tz)}" cx="${pt.x}" cy="${pt.y}" r="6"><title>${escapeHtml(p.city)}</title></circle>`);
+    }
+    dotsEl.innerHTML = parts.join('');
+  };
+
+  const togglePin = (entry) => {
+    if (!entry || !entry.tz) return;
+    const idx = pins.findIndex((p) => p.tz === entry.tz);
+    if (idx >= 0) pins.splice(idx, 1);
+    else {
+      if (pins.length >= MAX_CLOCK_PINS) {
+        toast(`Up to ${MAX_CLOCK_PINS} clocks - remove one first.`);
+        return;
+      }
+      const meta = zoneMeta(entry.tz);
+      pins.push({
+        tz: entry.tz,
+        city: entry.city || meta.city,
+        country: entry.country || meta.country,
+        noMap: !!entry.noMap,
+      });
+    }
+    saveClockPins(pins);
+    renderPins();
+    renderDots();
+    renderSelected();
+  };
+
+  const selectZone = (entry) => {
+    if (!entry || !validTimeZone(entry.tz)) return;
+    const meta = zoneMeta(entry.tz);
+    const pinned = pins.find((p) => p.tz === entry.tz);
+    selected = {
+      tz: entry.tz,
+      city: entry.city || (pinned && pinned.city) || meta.city,
+      country: entry.country != null ? entry.country : ((pinned && pinned.country) || meta.country),
+      lat: entry.noMap ? null : (entry.lat != null ? entry.lat : meta.lat),
+      lon: entry.noMap ? null : (entry.lon != null ? entry.lon : meta.lon),
+      distanceKm: entry.distanceKm,
+      noMap: !!entry.noMap,
+    };
+    renderSelected();
+  };
+
+  const closeSuggestions = () => {
+    sugEl.hidden = true;
+    sugEl.innerHTML = '';
+    sugItems = [];
+    sugIndex = -1;
+    searchInput.setAttribute('aria-expanded', 'false');
+  };
+
+  const paintSuggestion = () => {
+    sugEl.querySelectorAll('.dy-sug-item').forEach((b, i) => {
+      b.classList.toggle('active', i === sugIndex);
+      b.setAttribute('aria-selected', i === sugIndex ? 'true' : 'false');
+    });
+  };
+
+  const showSuggestions = () => {
+    const q = searchInput.value.trim();
+    if (!q) { closeSuggestions(); return; }
+    sugItems = searchZones(q, 8);
+    sugIndex = -1;
+    if (!sugItems.length) {
+      sugEl.innerHTML = '<p class="dy-sug-empty">No match. Try a city, country or zone such as Asia/Kolkata.</p>';
+      sugEl.hidden = false;
+      searchInput.setAttribute('aria-expanded', 'true');
+      return;
+    }
+    sugEl.innerHTML = sugItems.map((it, i) => `
+      <button type="button" class="dy-sug-item" role="option" aria-selected="false" data-sug="${i}">
+        <span class="dy-sug-name">${escapeHtml(it.city)}${it.country ? `<small>${escapeHtml(it.country)}</small>` : ''}</span>
+        <span class="dy-sug-zone">${escapeHtml(zoneOffset(it.tz).label)} - ${escapeHtml(it.tz)}</span>
+      </button>`).join('');
+    sugEl.hidden = false;
+    searchInput.setAttribute('aria-expanded', 'true');
+  };
+
+  const chooseSuggestion = (item) => {
+    if (!item) return;
+    selectZone(item);
+    searchInput.value = '';
+    closeSuggestions();
+  };
+
+  searchInput.addEventListener('input', showSuggestions);
+  searchInput.addEventListener('focus', showSuggestions);
+  searchInput.addEventListener('blur', () => { setTimeout(closeSuggestions, 120); });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { closeSuggestions(); searchInput.blur(); return; }
+    if (sugEl.hidden || !sugItems.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      sugIndex = (sugIndex + 1) % sugItems.length;
+      paintSuggestion();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      sugIndex = sugIndex <= 0 ? sugItems.length - 1 : sugIndex - 1;
+      paintSuggestion();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      chooseSuggestion(sugItems[sugIndex >= 0 ? sugIndex : 0]);
+    }
+  });
+
+  sugEl.addEventListener('mousedown', (e) => e.preventDefault());
+  sugEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-sug]');
+    if (!btn) return;
+    chooseSuggestion(sugItems[Number(btn.dataset.sug)]);
+  });
+
+  const onMapClick = (e) => {
+    const dot = e.target.closest('[data-zone]');
+    if (dot) {
+      const tz = dot.dataset.zone;
+      const pin = pins.find((p) => p.tz === tz);
+      const meta = zoneMeta(tz);
+      selectZone(pin ? { ...meta, city: pin.city, country: pin.country } : meta);
+      return;
+    }
+    const ctm = svg.getScreenCTM && svg.getScreenCTM();
+    if (!ctm) return;
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const local = pt.matrixTransform(ctm.inverse());
+    const { lon, lat } = lonLatFromMap(local.x, local.y, WORLD_MAP.width, WORLD_MAP.height);
+    selectZone(nearestZone(lon, lat));
+  };
+  svg.addEventListener('click', onMapClick);
+
+  pinsEl.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      const i = Number(del.dataset.del);
+      if (Number.isInteger(i) && pins[i]) {
+        pins.splice(i, 1);
+        saveClockPins(pins);
+        renderPins();
+        renderDots();
+        renderSelected();
+      }
+      return;
+    }
+    const row = e.target.closest('[data-pin]');
+    if (row) {
+      const p = pins[Number(row.dataset.pin)];
+      if (p) selectZone(p);
+    }
+  });
+
+  $('dy-clock-local-btn').addEventListener('click', () => selectZone({
+    tz: localTz, city: 'My location', country: '', noMap: true,
+  }));
+  $('dy-clock-zone').addEventListener('change', (e) => {
+    const tz = e.target.value;
+    e.target.value = '';
+    if (tz) selectZone(zoneMeta(tz));
+  });
+
+  const refreshNight = () => nightEl.setAttribute('d', nightPath(new Date(), WORLD_MAP.width, WORLD_MAP.height));
+
+  const tick = () => {
+    const now = new Date();
+    const local = zoneClock(localTz, now);
+    $('dy-clock-big').textContent = local.time;
+    $('dy-clock-date').textContent = local.date;
+    $('dy-clock-local').textContent = `Your local time - ${local.offsetLabel}`;
+    updatePinTimes(now);
+    updateSelectedTime(now);
+    if (now.getTime() - nightAt > 30000) {
+      nightAt = now.getTime();
+      refreshNight();
+    }
+  };
+
+  renderPins();
+  renderDots();
+  renderSelected();
+  tick();
+  clockTimer = setInterval(tick, 1000);
+}
+
 function renderDailyPanel() {
   stopClocks();
   const el = $('daily-panel');
   const t = activeTool;
 
   if (t === 'clock') {
-    el.innerHTML = `
-      <div style="text-align:center;margin:8px 0">
-        <div id="dy-clock-big" style="font-size:3rem;font-weight:700;font-variant-numeric:tabular-nums">--:--:--</div>
-        <div id="dy-clock-date" class="field-hint" style="font-size:1rem"></div>
-      </div>
-      <div id="dy-world"></div>`;
-    const tick = () => {
-      const rows = worldClock();
-      const local = rows[0];
-      $('dy-clock-big').textContent = local.time;
-      $('dy-clock-date').textContent = local.date;
-      $('dy-world').innerHTML = rows.slice(1).map((r) =>
-        `<div class="audio-result"><span class="ar-name">${r.city}</span><span class="ar-meta">${r.time} · ${r.date}</span></div>`).join('');
-    };
-    tick();
-    clockTimer = setInterval(tick, 1000);
+    renderClock(el);
     return;
   }
 

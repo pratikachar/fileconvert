@@ -43,8 +43,207 @@ export function monthGrid(year, month) {
   return { year, month, weeks };
 }
 
-/* ---------------- world clock (built-in Intl, no data needed) ---------------- */
+/* ---------------- world clock (built-in Intl + bundled city list) ---------------- */
 
+/* [city, country, IANA zone, lat, lon] - major cities only; clicking the map
+ * snaps to the nearest one, and the IANA list still covers every zone. */
+const CITY_ROWS = [
+  ['Honolulu', 'United States', 'Pacific/Honolulu', 21.31, -157.86],
+  ['Anchorage', 'United States', 'America/Anchorage', 61.22, -149.90],
+  ['Vancouver', 'Canada', 'America/Vancouver', 49.28, -123.12],
+  ['Seattle', 'United States', 'America/Los_Angeles', 47.61, -122.33],
+  ['San Francisco', 'United States', 'America/Los_Angeles', 37.77, -122.42],
+  ['Los Angeles', 'United States', 'America/Los_Angeles', 34.05, -118.24],
+  ['Las Vegas', 'United States', 'America/Los_Angeles', 36.17, -115.14],
+  ['Phoenix', 'United States', 'America/Phoenix', 33.45, -112.07],
+  ['Denver', 'United States', 'America/Denver', 39.74, -104.99],
+  ['Edmonton', 'Canada', 'America/Edmonton', 53.55, -113.49],
+  ['Winnipeg', 'Canada', 'America/Winnipeg', 49.90, -97.14],
+  ['Dallas', 'United States', 'America/Chicago', 32.78, -96.80],
+  ['Houston', 'United States', 'America/Chicago', 29.76, -95.37],
+  ['Chicago', 'United States', 'America/Chicago', 41.88, -87.63],
+  ['Mexico City', 'Mexico', 'America/Mexico_City', 19.43, -99.13],
+  ['Guatemala City', 'Guatemala', 'America/Guatemala', 14.63, -90.51],
+  ['Cancun', 'Mexico', 'America/Cancun', 21.16, -86.85],
+  ['Atlanta', 'United States', 'America/New_York', 33.75, -84.39],
+  ['Miami', 'United States', 'America/New_York', 25.76, -80.19],
+  ['Toronto', 'Canada', 'America/Toronto', 43.65, -79.38],
+  ['Montreal', 'Canada', 'America/Toronto', 45.50, -73.57],
+  ['Boston', 'United States', 'America/New_York', 42.36, -71.06],
+  ['New York', 'United States', 'America/New_York', 40.71, -74.01],
+  ['Washington', 'United States', 'America/New_York', 38.91, -77.04],
+  ['Havana', 'Cuba', 'America/Havana', 23.11, -82.37],
+  ['Panama City', 'Panama', 'America/Panama', 8.98, -79.52],
+  ['Lima', 'Peru', 'America/Lima', -12.05, -77.04],
+  ['Bogota', 'Colombia', 'America/Bogota', 4.71, -74.07],
+  ['Quito', 'Ecuador', 'America/Guayaquil', -0.18, -78.47],
+  ['San Jose', 'Costa Rica', 'America/Costa_Rica', 9.93, -84.08],
+  ['Caracas', 'Venezuela', 'America/Caracas', 10.48, -66.90],
+  ['Santiago', 'Chile', 'America/Santiago', -33.45, -70.67],
+  ['Buenos Aires', 'Argentina', 'America/Argentina/Buenos_Aires', -34.60, -58.38],
+  ['Montevideo', 'Uruguay', 'America/Montevideo', -34.90, -56.16],
+  ['Asuncion', 'Paraguay', 'America/Asuncion', -25.26, -57.58],
+  ['La Paz', 'Bolivia', 'America/La_Paz', -16.50, -68.15],
+  ['Sao Paulo', 'Brazil', 'America/Sao_Paulo', -23.55, -46.63],
+  ['Rio de Janeiro', 'Brazil', 'America/Sao_Paulo', -22.91, -43.17],
+  ['St. Johns', 'Canada', 'America/St_Johns', 47.56, -52.71],
+  ['Nuuk', 'Greenland', 'America/Nuuk', 64.18, -51.72],
+  ['Reykjavik', 'Iceland', 'Atlantic/Reykjavik', 64.15, -21.94],
+  ['Dublin', 'Ireland', 'Europe/Dublin', 53.35, -6.26],
+  ['Lisbon', 'Portugal', 'Europe/Lisbon', 38.72, -9.14],
+  ['London', 'United Kingdom', 'Europe/London', 51.51, -0.13],
+  ['Madrid', 'Spain', 'Europe/Madrid', 40.42, -3.70],
+  ['Barcelona', 'Spain', 'Europe/Madrid', 41.39, 2.17],
+  ['Paris', 'France', 'Europe/Paris', 48.86, 2.35],
+  ['Brussels', 'Belgium', 'Europe/Brussels', 50.85, 4.35],
+  ['Amsterdam', 'Netherlands', 'Europe/Amsterdam', 52.37, 4.90],
+  ['Zurich', 'Switzerland', 'Europe/Zurich', 47.38, 8.54],
+  ['Milan', 'Italy', 'Europe/Rome', 45.46, 9.19],
+  ['Rome', 'Italy', 'Europe/Rome', 41.90, 12.50],
+  ['Berlin', 'Germany', 'Europe/Berlin', 52.52, 13.41],
+  ['Munich', 'Germany', 'Europe/Berlin', 48.14, 11.58],
+  ['Prague', 'Czechia', 'Europe/Prague', 50.08, 14.44],
+  ['Vienna', 'Austria', 'Europe/Vienna', 48.21, 16.37],
+  ['Zagreb', 'Croatia', 'Europe/Zagreb', 45.81, 15.98],
+  ['Budapest', 'Hungary', 'Europe/Budapest', 47.50, 19.04],
+  ['Warsaw', 'Poland', 'Europe/Warsaw', 52.23, 21.01],
+  ['Copenhagen', 'Denmark', 'Europe/Copenhagen', 55.68, 12.57],
+  ['Oslo', 'Norway', 'Europe/Oslo', 59.91, 10.75],
+  ['Stockholm', 'Sweden', 'Europe/Stockholm', 59.33, 18.07],
+  ['Helsinki', 'Finland', 'Europe/Helsinki', 60.17, 24.94],
+  ['Tallinn', 'Estonia', 'Europe/Tallinn', 59.44, 24.75],
+  ['Riga', 'Latvia', 'Europe/Riga', 56.95, 24.11],
+  ['Vilnius', 'Lithuania', 'Europe/Vilnius', 54.69, 25.28],
+  ['Kyiv', 'Ukraine', 'Europe/Kyiv', 50.45, 30.52],
+  ['Bucharest', 'Romania', 'Europe/Bucharest', 44.43, 26.10],
+  ['Sofia', 'Bulgaria', 'Europe/Sofia', 42.70, 23.32],
+  ['Belgrade', 'Serbia', 'Europe/Belgrade', 44.79, 20.45],
+  ['Athens', 'Greece', 'Europe/Athens', 37.98, 23.73],
+  ['Istanbul', 'Turkey', 'Europe/Istanbul', 41.01, 28.98],
+  ['Minsk', 'Belarus', 'Europe/Minsk', 53.90, 27.57],
+  ['Moscow', 'Russia', 'Europe/Moscow', 55.76, 37.62],
+  ['Chisinau', 'Moldova', 'Europe/Chisinau', 47.01, 28.86],
+  ['Tbilisi', 'Georgia', 'Asia/Tbilisi', 41.72, 44.79],
+  ['Yerevan', 'Armenia', 'Asia/Yerevan', 40.18, 44.51],
+  ['Baku', 'Azerbaijan', 'Asia/Baku', 40.41, 49.87],
+  ['Jerusalem', 'Israel', 'Asia/Jerusalem', 31.77, 35.21],
+  ['Tel Aviv', 'Israel', 'Asia/Jerusalem', 32.09, 34.78],
+  ['Beirut', 'Lebanon', 'Asia/Beirut', 33.89, 35.50],
+  ['Amman', 'Jordan', 'Asia/Amman', 31.95, 35.93],
+  ['Damascus', 'Syria', 'Asia/Damascus', 33.51, 36.29],
+  ['Baghdad', 'Iraq', 'Asia/Baghdad', 33.31, 44.37],
+  ['Kuwait City', 'Kuwait', 'Asia/Kuwait', 29.38, 47.99],
+  ['Riyadh', 'Saudi Arabia', 'Asia/Riyadh', 24.71, 46.68],
+  ['Jeddah', 'Saudi Arabia', 'Asia/Riyadh', 21.49, 39.19],
+  ['Doha', 'Qatar', 'Asia/Qatar', 25.29, 51.53],
+  ['Dubai', 'United Arab Emirates', 'Asia/Dubai', 25.20, 55.27],
+  ['Abu Dhabi', 'United Arab Emirates', 'Asia/Dubai', 24.45, 54.38],
+  ['Muscat', 'Oman', 'Asia/Muscat', 23.59, 58.41],
+  ['Tehran', 'Iran', 'Asia/Tehran', 35.69, 51.39],
+  ['Kabul', 'Afghanistan', 'Asia/Kabul', 34.56, 69.21],
+  ['Karachi', 'Pakistan', 'Asia/Karachi', 24.86, 67.01],
+  ['Lahore', 'Pakistan', 'Asia/Karachi', 31.55, 74.34],
+  ['Islamabad', 'Pakistan', 'Asia/Karachi', 33.69, 73.06],
+  ['Ahmedabad', 'India', 'Asia/Kolkata', 23.02, 72.57],
+  ['Mumbai', 'India', 'Asia/Kolkata', 19.08, 72.88],
+  ['Pune', 'India', 'Asia/Kolkata', 18.52, 73.86],
+  ['New Delhi', 'India', 'Asia/Kolkata', 28.61, 77.21],
+  ['Jaipur', 'India', 'Asia/Kolkata', 26.91, 75.79],
+  ['Hyderabad', 'India', 'Asia/Kolkata', 17.39, 78.49],
+  ['Bengaluru', 'India', 'Asia/Kolkata', 12.97, 77.59],
+  ['Chennai', 'India', 'Asia/Kolkata', 13.08, 80.27],
+  ['Kolkata', 'India', 'Asia/Kolkata', 22.57, 88.36],
+  ['Kathmandu', 'Nepal', 'Asia/Kathmandu', 27.72, 85.32],
+  ['Thimphu', 'Bhutan', 'Asia/Thimphu', 27.47, 89.64],
+  ['Dhaka', 'Bangladesh', 'Asia/Dhaka', 23.81, 90.41],
+  ['Colombo', 'Sri Lanka', 'Asia/Colombo', 6.93, 79.86],
+  ['Yangon', 'Myanmar', 'Asia/Yangon', 16.87, 96.20],
+  ['Bangkok', 'Thailand', 'Asia/Bangkok', 13.76, 100.50],
+  ['Hanoi', 'Vietnam', 'Asia/Ho_Chi_Minh', 21.03, 105.85],
+  ['Ho Chi Minh City', 'Vietnam', 'Asia/Ho_Chi_Minh', 10.82, 106.63],
+  ['Phnom Penh', 'Cambodia', 'Asia/Phnom_Penh', 11.56, 104.92],
+  ['Vientiane', 'Laos', 'Asia/Vientiane', 17.98, 102.63],
+  ['Kuala Lumpur', 'Malaysia', 'Asia/Kuala_Lumpur', 3.14, 101.69],
+  ['Singapore', 'Singapore', 'Asia/Singapore', 1.35, 103.82],
+  ['Jakarta', 'Indonesia', 'Asia/Jakarta', -6.21, 106.85],
+  ['Denpasar', 'Indonesia', 'Asia/Makassar', -8.65, 115.22],
+  ['Manila', 'Philippines', 'Asia/Manila', 14.60, 120.98],
+  ['Hong Kong', 'Hong Kong', 'Asia/Hong_Kong', 22.32, 114.17],
+  ['Macau', 'Macau', 'Asia/Macau', 22.20, 113.54],
+  ['Taipei', 'Taiwan', 'Asia/Taipei', 25.03, 121.57],
+  ['Shenzhen', 'China', 'Asia/Shanghai', 22.54, 114.06],
+  ['Guangzhou', 'China', 'Asia/Shanghai', 23.13, 113.26],
+  ['Shanghai', 'China', 'Asia/Shanghai', 31.23, 121.47],
+  ['Beijing', 'China', 'Asia/Shanghai', 39.90, 116.41],
+  ['Chengdu', 'China', 'Asia/Shanghai', 30.57, 104.07],
+  ['Urumqi', 'China', 'Asia/Urumqi', 43.83, 87.62],
+  ['Seoul', 'South Korea', 'Asia/Seoul', 37.57, 126.98],
+  ['Busan', 'South Korea', 'Asia/Seoul', 35.18, 129.08],
+  ['Osaka', 'Japan', 'Asia/Tokyo', 34.69, 135.50],
+  ['Tokyo', 'Japan', 'Asia/Tokyo', 35.68, 139.69],
+  ['Sapporo', 'Japan', 'Asia/Tokyo', 43.06, 141.35],
+  ['Ulaanbaatar', 'Mongolia', 'Asia/Ulaanbaatar', 47.89, 106.91],
+  ['Almaty', 'Kazakhstan', 'Asia/Almaty', 43.24, 76.89],
+  ['Astana', 'Kazakhstan', 'Asia/Almaty', 51.17, 71.45],
+  ['Bishkek', 'Kyrgyzstan', 'Asia/Bishkek', 42.87, 74.59],
+  ['Tashkent', 'Uzbekistan', 'Asia/Tashkent', 41.30, 69.24],
+  ['Dushanbe', 'Tajikistan', 'Asia/Dushanbe', 38.56, 68.77],
+  ['Ashgabat', 'Turkmenistan', 'Asia/Ashgabat', 37.96, 58.33],
+  ['Yekaterinburg', 'Russia', 'Asia/Yekaterinburg', 56.84, 60.61],
+  ['Novosibirsk', 'Russia', 'Asia/Novosibirsk', 55.01, 82.93],
+  ['Irkutsk', 'Russia', 'Asia/Irkutsk', 52.29, 104.28],
+  ['Yakutsk', 'Russia', 'Asia/Yakutsk', 62.03, 129.68],
+  ['Vladivostok', 'Russia', 'Asia/Vladivostok', 43.12, 131.89],
+  ['Magadan', 'Russia', 'Asia/Magadan', 59.56, 150.80],
+  ['Petropavlovsk', 'Russia', 'Asia/Kamchatka', 53.02, 158.65],
+  ['Cairo', 'Egypt', 'Africa/Cairo', 30.04, 31.24],
+  ['Casablanca', 'Morocco', 'Africa/Casablanca', 33.57, -7.59],
+  ['Marrakesh', 'Morocco', 'Africa/Casablanca', 31.63, -7.99],
+  ['Algiers', 'Algeria', 'Africa/Algiers', 36.75, 3.06],
+  ['Tunis', 'Tunisia', 'Africa/Tunis', 36.81, 10.18],
+  ['Tripoli', 'Libya', 'Africa/Tripoli', 32.89, 13.19],
+  ['Dakar', 'Senegal', 'Africa/Dakar', 14.72, -17.47],
+  ['Accra', 'Ghana', 'Africa/Accra', 5.60, -0.19],
+  ['Lagos', 'Nigeria', 'Africa/Lagos', 6.52, 3.38],
+  ['Abuja', 'Nigeria', 'Africa/Lagos', 9.06, 7.49],
+  ['Kinshasa', 'DR Congo', 'Africa/Kinshasa', -4.44, 15.27],
+  ['Luanda', 'Angola', 'Africa/Luanda', -8.84, 13.23],
+  ['Khartoum', 'Sudan', 'Africa/Khartoum', 15.50, 32.56],
+  ['Addis Ababa', 'Ethiopia', 'Africa/Addis_Ababa', 9.03, 38.74],
+  ['Kampala', 'Uganda', 'Africa/Kampala', 0.35, 32.58],
+  ['Nairobi', 'Kenya', 'Africa/Nairobi', -1.29, 36.82],
+  ['Kigali', 'Rwanda', 'Africa/Kigali', -1.94, 30.06],
+  ['Dar es Salaam', 'Tanzania', 'Africa/Dar_es_Salaam', -6.79, 39.21],
+  ['Harare', 'Zimbabwe', 'Africa/Harare', -17.83, 31.05],
+  ['Lusaka', 'Zambia', 'Africa/Lusaka', -15.39, 28.32],
+  ['Maputo', 'Mozambique', 'Africa/Maputo', -25.97, 32.57],
+  ['Johannesburg', 'South Africa', 'Africa/Johannesburg', -26.20, 28.05],
+  ['Durban', 'South Africa', 'Africa/Johannesburg', -29.86, 31.02],
+  ['Cape Town', 'South Africa', 'Africa/Johannesburg', -33.92, 18.42],
+  ['Antananarivo', 'Madagascar', 'Indian/Antananarivo', -18.88, 47.51],
+  ['Perth', 'Australia', 'Australia/Perth', -31.95, 115.86],
+  ['Darwin', 'Australia', 'Australia/Darwin', -12.46, 130.84],
+  ['Adelaide', 'Australia', 'Australia/Adelaide', -34.93, 138.60],
+  ['Melbourne', 'Australia', 'Australia/Melbourne', -37.81, 144.96],
+  ['Hobart', 'Australia', 'Australia/Hobart', -42.88, 147.33],
+  ['Sydney', 'Australia', 'Australia/Sydney', -33.87, 151.21],
+  ['Brisbane', 'Australia', 'Australia/Brisbane', -27.47, 153.03],
+  ['Port Moresby', 'Papua New Guinea', 'Pacific/Port_Moresby', -9.44, 147.18],
+  ['Noumea', 'New Caledonia', 'Pacific/Noumea', -22.28, 166.46],
+  ['Auckland', 'New Zealand', 'Pacific/Auckland', -36.85, 174.76],
+  ['Wellington', 'New Zealand', 'Pacific/Auckland', -41.29, 174.78],
+  ['Christchurch', 'New Zealand', 'Pacific/Auckland', -43.53, 172.64],
+  ['Suva', 'Fiji', 'Pacific/Fiji', -18.14, 178.44],
+  ['Hagatna', 'Guam', 'Pacific/Guam', 13.48, 144.75],
+  ['Papeete', 'French Polynesia', 'Pacific/Tahiti', -17.54, -149.57],
+  ['Apia', 'Samoa', 'Pacific/Apia', -13.83, -171.76],
+  ['Nukualofa', 'Tonga', 'Pacific/Tongatapu', -21.14, -175.20],
+];
+
+export const CLOCK_CITIES = Object.freeze(CITY_ROWS.map(([city, country, tz, lat, lon]) =>
+  Object.freeze({ city, country, tz, lat, lon })));
+
+/* Kept for the classic list view and older tests. */
 export const WORLD_CITIES = [
   { city: 'Local', tz: null },
   { city: 'New York', tz: 'America/New_York' },
@@ -55,21 +254,305 @@ export const WORLD_CITIES = [
   { city: 'Tokyo', tz: 'Asia/Tokyo' },
 ];
 
-/** Current time/date per city. Pure w.r.t. Date (uses `now` when given). */
+const zoneMetaByTz = new Map();
+for (const c of CLOCK_CITIES) if (!zoneMetaByTz.has(c.tz)) zoneMetaByTz.set(c.tz, c);
+
+/* The first listed city is not always the best label for a zone (Milan before
+ * Rome, Shenzhen before Shanghai); pin the major city explicitly. */
+const PRIMARY_ZONE_CITY = {
+  'Asia/Kolkata': 'New Delhi',
+  'America/New_York': 'New York',
+  'America/Chicago': 'Chicago',
+  'America/Los_Angeles': 'Los Angeles',
+  'Asia/Shanghai': 'Shanghai',
+  'Asia/Tokyo': 'Tokyo',
+  'Europe/Rome': 'Rome',
+};
+for (const [tz, city] of Object.entries(PRIMARY_ZONE_CITY)) {
+  const hit = CLOCK_CITIES.find((c) => c.tz === tz && c.city === city);
+  if (hit) zoneMetaByTz.set(tz, hit);
+}
+
+const VALID_ZONE_CACHE = new Map();
+
+/** True when Intl accepts this IANA zone id. */
+export function validTimeZone(tz) {
+  if (!tz) return false;
+  if (VALID_ZONE_CACHE.has(tz)) return VALID_ZONE_CACHE.get(tz);
+  let ok = true;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { ok = false; }
+  VALID_ZONE_CACHE.set(tz, ok);
+  return ok;
+}
+
+/** The browser's own IANA zone (falls back to UTC). */
+export function localZone() {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
+}
+
+/** "America/Argentina/Buenos_Aires" -> "Buenos Aires". */
+export function prettyZone(tz) {
+  const parts = String(tz || '').split('/');
+  return (parts[parts.length - 1] || String(tz || '')).replace(/_/g, ' ');
+}
+
+/** Friendly city/country for a zone, from the bundled list when possible. */
+/* Old IANA spellings engines still report (e.g. Asia/Calcutta on Windows). */
+const ZONE_ALIASES = {
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Thimbu': 'Asia/Thimphu',
+  'Asia/Dacca': 'Asia/Dhaka',
+  'Asia/Macao': 'Asia/Macau',
+  'Asia/Chongqing': 'Asia/Shanghai',
+  'Asia/Harbin': 'Asia/Shanghai',
+  'Asia/Ulan_Bator': 'Asia/Ulaanbaatar',
+  'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+  'America/Godthab': 'America/Nuuk',
+  'America/Atka': 'America/Adak',
+  'Europe/Kiev': 'Europe/Kyiv',
+  'Atlantic/Faeroe': 'Atlantic/Faroe',
+};
+
+/** Map obsolete IANA ids onto the spelling used by the bundled city list. */
+export function canonicalZone(tz) {
+  return ZONE_ALIASES[tz] || tz;
+}
+
+/** Friendly city/country for a zone, from the bundled list when possible. */
+export function zoneMeta(tz) {
+  const canonical = canonicalZone(tz);
+  const hit = zoneMetaByTz.get(canonical);
+  if (hit) return { tz, city: hit.city, country: hit.country, lat: hit.lat, lon: hit.lon };
+  return { tz, city: prettyZone(tz), country: '', lat: null, lon: null };
+}
+
+let zoneListCache = null;
+
+/** Every IANA zone the engine knows, plus the bundled city zones. */
+export function listZones() {
+  if (zoneListCache) return zoneListCache;
+  const set = new Set();
+  try {
+    if (typeof Intl.supportedValuesOf === 'function') {
+      for (const z of Intl.supportedValuesOf('timeZone')) set.add(z);
+    }
+  } catch { /* older engine - city zones below still work */ }
+  for (const c of CLOCK_CITIES) set.add(c.tz);
+  set.add(localZone());
+  zoneListCache = [...set].sort((a, b) => a.localeCompare(b));
+  return zoneListCache;
+}
+
+/** "UTC+05:30", "UTC-04:00", "UTC". */
+export function formatOffset(minutes) {
+  const m = Math.round(Number(minutes) || 0);
+  if (!m) return 'UTC';
+  const sign = m < 0 ? '-' : '+';
+  const abs = Math.abs(m);
+  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+/* Slow but exact: format the wall clock in `tz`, read it back as UTC. */
+function offsetFromParts(tz, now) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(now);
+    const p = {};
+    for (const part of parts) p[part.type] = part.value;
+    const hour = Number(p.hour) % 24;
+    const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), hour, Number(p.minute), Number(p.second));
+    return Math.round((wall - Math.floor(now.getTime() / 1000) * 1000) / 60000);
+  } catch {
+    return 0;
+  }
+}
+
+/** Current UTC offset of a zone (DST aware), with a fixed label. */
+export function zoneOffset(tz, now = new Date()) {
+  let minutes = null;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(now);
+    const name = (parts.find((p) => p.type === 'timeZoneName') || {}).value || '';
+    const hit = /^GMT(?:([+-])(\d{1,2})(?::(\d{2}))?)?$/.exec(name);
+    if (hit) {
+      const sign = hit[1] === '-' ? -1 : 1;
+      minutes = hit[2] ? sign * (Number(hit[2]) * 60 + Number(hit[3] || 0)) : 0;
+    }
+  } catch { /* fall through */ }
+  if (!Number.isFinite(minutes)) minutes = offsetFromParts(tz, now);
+  return { minutes, label: formatOffset(minutes) };
+}
+
+function isoDate(tz, now) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(now);
+  } catch {
+    return '1970-01-01';
+  }
+}
+
+/**
+ * Live time in one IANA zone. dayDiff is +1 tomorrow / -1 yesterday
+ * compared with the device's own calendar day.
+ */
+export function zoneClock(tz, now = new Date(), hour12 = true) {
+  const zone = tz || localZone();
+  const opts = { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12, timeZone: zone };
+  const dateOpts = { weekday: 'short', day: 'numeric', month: 'short', timeZone: zone };
+  const time = new Intl.DateTimeFormat('en-US', opts).format(now);
+  const date = new Intl.DateTimeFormat('en-US', dateOpts).format(now);
+  const off = zoneOffset(zone, now);
+  const meta = zoneMeta(zone);
+  const dayDiff = Math.round((Date.parse(`${isoDate(zone, now)}T00:00:00Z`) - Date.parse(`${isoDate(localZone(), now)}T00:00:00Z`)) / 86400000);
+  return {
+    tz: zone, city: meta.city, country: meta.country,
+    time, date, offsetMinutes: off.minutes, offsetLabel: off.label, dayDiff,
+  };
+}
+
+/** Classic list used by the guide/tests: local row + the fixed cities. */
 export function worldClock(now = new Date()) {
   return WORLD_CITIES.map(({ city, tz }) => {
-    const opts = { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true };
-    const dateOpts = { weekday: 'short', day: 'numeric', month: 'short' };
-    if (tz) {
-      opts.timeZone = tz;
-      dateOpts.timeZone = tz;
-    }
-    return {
-      city,
-      time: new Intl.DateTimeFormat('en-US', opts).format(now),
-      date: new Intl.DateTimeFormat('en-US', dateOpts).format(now),
-    };
+    if (!tz) return { ...zoneClock(localZone(), now), city: 'Local' };
+    return { ...zoneClock(tz, now), city };
   });
+}
+
+let searchIndexCache = null;
+
+function searchIndex() {
+  if (searchIndexCache) return searchIndexCache;
+  const items = [];
+  for (const c of CLOCK_CITIES) {
+    items.push({
+      tz: c.tz, city: c.city, country: c.country, lat: c.lat, lon: c.lon,
+      hay: `${c.city} ${c.country} ${c.tz} ${prettyZone(c.tz)}`.toLowerCase(),
+    });
+  }
+  for (const tz of listZones()) {
+    if (zoneMetaByTz.has(tz)) continue;
+    items.push({
+      tz, city: prettyZone(tz), country: '', lat: null, lon: null,
+      hay: `${tz} ${prettyZone(tz)}`.toLowerCase(),
+    });
+  }
+  searchIndexCache = items;
+  return items;
+}
+
+/**
+ * Offline city / country / IANA search. Every whitespace-separated term must
+ * appear somewhere, so "new york" and "india kolkata" both work.
+ */
+export function searchZones(query, limit = 8) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return [];
+  const terms = q.split(/[\s,]+/).filter(Boolean);
+  const out = [];
+  for (const item of searchIndex()) {
+    const cityLower = item.city.toLowerCase();
+    const countryLower = String(item.country || '').toLowerCase();
+    const tzLower = item.tz.toLowerCase();
+    let score = 0;
+    let ok = true;
+    for (const term of terms) {
+      const ci = cityLower.indexOf(term);
+      const ki = countryLower.indexOf(term);
+      const ti = tzLower.indexOf(term);
+      const hi = item.hay.indexOf(term);
+      if (ci < 0 && ki < 0 && ti < 0 && hi < 0) { ok = false; break; }
+      if (ci === 0) score += 10;
+      else if (ci > 0) score += 5;
+      if (countryLower === term) score += 40;
+      else if (ki === 0) score += 14;
+      else if (ki > 0) score += 6;
+      if (tzLower.endsWith(`/${term}`) || tzLower === term) score += 8;
+      else if (ti >= 0) score += 3;
+      if (hi === 0) score += 2;
+    }
+    if (!ok) continue;
+    if (cityLower === q) score += 25;
+    else if (cityLower.startsWith(q)) score += 12;
+    out.push({ ...item, score });
+  }
+  out.sort((a, b) => b.score - a.score || a.city.localeCompare(b.city));
+  return out.slice(0, limit);
+}
+
+/* Great-circle helpers (km) - used to snap map clicks to the nearest city. */
+function toRad(d) { return (d * Math.PI) / 180; }
+
+export function distanceKm(lat1, lon1, lat2, lon2) {
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(((lon2 - lon1 + 540) % 360) - 180);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+/** Nearest bundled city for a map point; also returns the click coordinates. */
+export function nearestZone(lon, lat) {
+  let best = null;
+  for (const c of CLOCK_CITIES) {
+    const d = distanceKm(lat, lon, c.lat, c.lon);
+    if (!best || d < best.distance) best = { ...c, distance: d };
+  }
+  return { ...best, lon, lat, distanceKm: best ? best.distance : Infinity };
+}
+
+/** Equirectangular map projection helpers (0..width, 0..height). */
+export function mapPoint(lon, lat, width = 1000, height = 500) {
+  return {
+    x: ((Number(lon) + 180) / 360) * width,
+    y: ((90 - Number(lat)) / 180) * height,
+  };
+}
+
+export function lonLatFromMap(x, y, width = 1000, height = 500) {
+  return {
+    lon: (Number(x) / width) * 360 - 180,
+    lat: 90 - (Number(y) / height) * 180,
+  };
+}
+
+/** Approximate subsolar point (declination + longitude) for the day/night map. */
+export function subsolarPoint(now = new Date()) {
+  const start = Date.UTC(now.getUTCFullYear(), 0, 1);
+  const dayOfYear = Math.floor((now.getTime() - start) / 86400000) + 1;
+  const declination = -23.44 * Math.cos((2 * Math.PI * (dayOfYear + 10)) / 365.24);
+  const hours = now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600;
+  let lon = -(hours - 12) * 15;
+  while (lon > 180) lon -= 360;
+  while (lon < -180) lon += 360;
+  return { lat: declination, lon };
+}
+
+/**
+ * SVG path for the night half of an equirectangular map. Built from the
+ * standard terminator equation, then closed over the dark pole.
+ */
+export function nightPath(now = new Date(), width = 1000, height = 500, step = 2) {
+  const { lat: decl, lon: sunLon } = subsolarPoint(now);
+  /* At the equinox the terminator is two meridians; a tiny declination keeps
+   * the curve finite and fills the correct anti-solar half instead of nothing. */
+  const safeDecl = Math.abs(decl) < 0.05 ? (decl >= 0 ? 0.05 : -0.05) : decl;
+  const tanDecl = Math.tan(toRad(safeDecl));
+  const pts = [];
+  const r = (n) => Math.round(n * 10) / 10;
+  for (let lon = -180; lon <= 180; lon += step) {
+    const lat = (Math.atan(-Math.cos(toRad(lon - sunLon)) / tanDecl) * 180) / Math.PI;
+    const p = mapPoint(lon, lat, width, height);
+    pts.push(`${r(p.x)} ${r(p.y)}`);
+  }
+  const nightNorth = safeDecl < 0;
+  const corners = nightNorth ? [`${width} 0`, `0 0`] : [`${width} ${height}`, `0 ${height}`];
+  return `M${pts.join('L')}L${corners.join('L')}Z`;
 }
 
 /* ---------------- calculator (immediate-execution, like a pocket calc) ---------------- */

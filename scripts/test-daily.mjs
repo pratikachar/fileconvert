@@ -5,7 +5,10 @@
  */
 
 import {
-  formatHMS, monthGrid, MONTHS, worldClock, WORLD_CITIES,
+  formatHMS, monthGrid, MONTHS, worldClock, WORLD_CITIES, CLOCK_CITIES,
+  validTimeZone, localZone, prettyZone, canonicalZone, zoneMeta,
+  listZones, formatOffset, zoneOffset, zoneClock, searchZones,
+  distanceKm, nearestZone, mapPoint, lonLatFromMap, subsolarPoint, nightPath,
   wmoText, geoUrl, forecastUrl, createCalc,
   CURRENCIES, ratesUrl, getRatesCached, convertMoney,
   RATE_SOURCES, normalizeRates, rateSourceLabel,
@@ -47,6 +50,81 @@ function check(name, cond, extra = '') {
   check('clock: london shows BST hour', /1:00/.test(london.time), london.time);
   const tokyo = rows.find((r) => r.city === 'Tokyo');
   check('clock: tokyo is +9', /9:00/.test(tokyo.time), tokyo.time);
+}
+
+{
+  // interactive world clock: zones, offsets, search, map maths
+  const jun = new Date('2026-06-15T12:00:00Z');
+  const jan = new Date('2026-01-15T12:00:00Z');
+
+  check('zone: valid IANA accepted', validTimeZone('Asia/Kolkata') && validTimeZone('America/New_York'));
+  check('zone: bogus rejected', !validTimeZone('Mars/Olympus') && !validTimeZone(''));
+  check('zone: local zone resolves', validTimeZone(localZone()));
+
+  check('offset: format zero', formatOffset(0) === 'UTC');
+  check('offset: format half hour', formatOffset(345) === 'UTC+05:45', formatOffset(345));
+  check('offset: format negative', formatOffset(-240) === 'UTC-04:00', formatOffset(-240));
+
+  const kolkata = zoneClock('Asia/Kolkata', jun);
+  check('zone: kolkata +05:30', kolkata.offsetMinutes === 330 && kolkata.offsetLabel === 'UTC+05:30', kolkata.offsetLabel);
+  check('zone: kolkata time', /5:30:00/.test(kolkata.time), kolkata.time);
+  check('zone: india city label', kolkata.city === 'New Delhi' && kolkata.country === 'India', `${kolkata.city}, ${kolkata.country}`);
+  check('zone: no day shift on same date', kolkata.dayDiff === 0, String(kolkata.dayDiff));
+
+  const kathmandu = zoneOffset('Asia/Kathmandu', jun);
+  check('zone: kathmandu +05:45', kathmandu.minutes === 345 && kathmandu.label === 'UTC+05:45', kathmandu.label);
+
+  check('zone: new york winter is -05:00', zoneOffset('America/New_York', jan).label === 'UTC-05:00');
+  check('zone: new york summer is -04:00', zoneOffset('America/New_York', jun).label === 'UTC-04:00');
+  check('zone: sydney summer in june is +10:00', zoneOffset('Australia/Sydney', jun).label === 'UTC+10:00', zoneOffset('Australia/Sydney', jun).label);
+  check('zone: sydney daylight saving in jan', zoneOffset('Australia/Sydney', jan).label === 'UTC+11:00', zoneOffset('Australia/Sydney', jan).label);
+
+  check('zone: alias canonicalised', canonicalZone('Asia/Calcutta') === 'Asia/Kolkata' && zoneMeta('Asia/Calcutta').country === 'India');
+  check('zone: unknown label prettified', prettyZone('America/Argentina/Buenos_Aires') === 'Buenos Aires');
+
+  const zones = listZones();
+  check('zone: full IANA list loaded', zones.length > 200 && zones.includes('Asia/Kolkata'));
+  check('zone: city list substantial', CLOCK_CITIES.length > 100 && CLOCK_CITIES.every((c) => c.city && c.tz && Number.isFinite(c.lat) && Number.isFinite(c.lon)));
+
+  const tokyo = searchZones('tokyo');
+  check('search: tokyo first', tokyo.length > 0 && tokyo[0].city === 'Tokyo' && tokyo[0].tz === 'Asia/Tokyo');
+  check('search: mumbai found', searchZones('mumbai')[0].city === 'Mumbai');
+  check('search: country search works', searchZones('india').some((r) => r.country === 'India'));
+  check('search: multi-term query', searchZones('india kolkata')[0].city === 'Kolkata');
+  check('search: IANA id works', searchZones('asia/kath')[0].tz === 'Asia/Kathmandu', JSON.stringify(searchZones('asia/kath')[0]));
+  check('search: limit honoured', searchZones('a', 3).length <= 3);
+  check('search: blank query empty', searchZones('   ').length === 0);
+  check('search: nonsense empty', searchZones('zzzzzzzz').length === 0);
+
+  check('geo: distance zero', distanceKm(0, 0, 0, 0) === 0);
+  const londonParis = distanceKm(51.51, -0.13, 48.86, 2.35);
+  check('geo: london-paris ~343 km', londonParis > 300 && londonParis < 380, londonParis.toFixed(1));
+
+  const mumbai = nearestZone(72.88, 19.08);
+  check('geo: map click snaps to mumbai', mumbai.city === 'Mumbai' && mumbai.tz === 'Asia/Kolkata' && mumbai.distanceKm < 5, `${mumbai.city} ${mumbai.distanceKm}`);
+  const paris = nearestZone(2.35, 48.86);
+  check('geo: map click snaps to paris', paris.city === 'Paris' && paris.tz === 'Europe/Paris');
+
+  const p1 = mapPoint(-180, 90);
+  const p2 = mapPoint(180, -90);
+  const p3 = mapPoint(0, 0);
+  check('map: corners project', p1.x === 0 && p1.y === 0 && p2.x === 1000 && p2.y === 500 && p3.x === 500 && p3.y === 250);
+  const round = lonLatFromMap(p3.x, p3.y, 1000, 500);
+  check('map: inverse projection', Math.abs(round.lon) < 1e-9 && Math.abs(round.lat) < 1e-9);
+
+  const sunJun = subsolarPoint(new Date('2026-06-21T12:00:00Z'));
+  check('sun: june solstice north', Math.abs(sunJun.lat - 23.44) < 1 && Math.abs(sunJun.lon) < 2, `${sunJun.lat.toFixed(2)} ${sunJun.lon.toFixed(2)}`);
+  const sunDec = subsolarPoint(new Date('2026-12-21T00:00:00Z'));
+  check('sun: december solstice south', sunDec.lat < -22 && Math.abs(Math.abs(sunDec.lon) - 180) < 2, `${sunDec.lat.toFixed(2)} ${sunDec.lon.toFixed(2)}`);
+
+  const nightJun = nightPath(new Date('2026-06-21T12:00:00Z'), 1000, 500);
+  check('night: path is closed svg', nightJun.startsWith('M') && nightJun.endsWith('Z') && nightJun.includes('L'));
+  check('night: june closes over south pole', nightJun.includes('1000 500') && nightJun.includes('0 500'));
+  const nightDec = nightPath(new Date('2026-12-21T12:00:00Z'), 1000, 500);
+  check('night: december closes over north pole', nightDec.includes('1000 0') && nightDec.includes('0 0'));
+  const nightEq = nightPath(new Date('2026-03-20T12:00:00Z'), 1000, 500);
+  const eqYs = [...nightEq.matchAll(/[ML](-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?)/g)].map((m) => Number(m[2]));
+  check('night: equinox fills half the map', eqYs.some((y) => y < 5) && eqYs.some((y) => y > 495), `${Math.min(...eqYs)}..${Math.max(...eqYs)}`);
 }
 
 {
