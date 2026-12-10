@@ -1,4 +1,4 @@
-# FileForge - File Converter, Icon, Image Editor & QR Generator
+# FileForgeX - File Converter, Icon, Image Editor & QR Generator
 
 ## EXPANSION ROADMAP (2026-10-16, agreed with user: free + client-side only)
 Delivered in phases, each one tested + committed separately. Rule for all phases:
@@ -606,3 +606,9 @@ Five earlier attempts failed and were removed. Root cause found this time, and i
 - **UI behaviour**: typing updates the route hint live ("Detected Hindi · Direct model: Hindi → English"). If the detected source equals the target, Translate switches the target to English (or Hindi when the target was English) and says so. Swap still works with auto: it promotes the target to source and uses the detected language as the new target when known. Download filenames use the resolved source code, not `auto`.
 - **Verified**: `test-translator.mjs` now 300/300 (20 detection cases across every supported script). Browser E2E: default auto hint, English→Hindi route, Spanish→Hindi pivot hint, Hindi detected with same-target switch, Hindi→English produced `Hello, how are you?` in 39.4 s on a cold hi-en model download, swap + explicit source selection + guide demo all correct, 0 console errors.
 - **Honest limits**: Latin-script languages outside the catalog (e.g. Portuguese, Dutch, Turkish) fall back to English because only the supported five Latin languages have hints; kanji-only Japanese text looks Chinese; short/ambiguous strings can be misread. Users can always pick the source manually from the From list.
+
+
+## Branding: FileForge -> FileForgeX
+- Completed the rename in user-facing text that the earlier title change left behind: install toast, QR fallback content, icon manifest author, image-editor watermark (`© FileForgeX`) and share title, plus source header comments and the progress log heading.
+- Deliberately left internal identifiers unchanged so existing user data keeps working: IndexedDB/localStorage/Cache names (`fileforge-*`), generated download filenames, the Android package id, and the packaged `icons/FileForge 1.0` APK assets. Renaming those would orphan saved projects/settings or mismatch the built app; they are invisible in the UI.
+- Verified with `npm run build` and the guide test suite.

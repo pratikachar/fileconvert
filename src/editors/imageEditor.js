@@ -988,7 +988,7 @@ function openWatermark() {
   const clamp01 = (v) => Math.min(0.98, Math.max(0.02, v));
   const textFont = (it) => `600 ${it.size}px Inter, system-ui, sans-serif`;
 
-  items.push({ id: ++seq, type: 'text', text: '© FileForge', x: 0.85, y: 0.94, size: 36, opacity: 0.6, color: '#ffffff' });
+  items.push({ id: ++seq, type: 'text', text: '© FileForgeX', x: 0.85, y: 0.94, size: 36, opacity: 0.6, color: '#ffffff' });
 
   /** Rendered size of an item in canvas pixels. */
   const measure = (it) => {
@@ -1172,7 +1172,7 @@ function openWatermark() {
     });
     $('wm-add-text').addEventListener('click', () => {
       if (items.length >= MAX_ITEMS) { toast(`Up to ${MAX_ITEMS} watermarks at once`); return; }
-      items.push({ id: ++seq, type: 'text', text: '© FileForge', x: 0.5, y: 0.5, size: 36, opacity: 0.6, color: '#ffffff' });
+      items.push({ id: ++seq, type: 'text', text: '© FileForgeX', x: 0.5, y: 0.5, size: 36, opacity: 0.6, color: '#ffffff' });
       selected = items.length - 1;
       rebuildHits();
       preview();
@@ -2034,7 +2034,7 @@ async function exportShare() {
     const blob = await canvasToBlob($('editor-out-fmt').value, 0.92);
     const file = new File([blob], 'fileforge-edited.png', { type: blob.type });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'FileForge edit' });
+      await navigator.share({ files: [file], title: 'FileForgeX edit' });
     } else {
       toast('Sharing not supported on this device');
     }

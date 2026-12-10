@@ -41,7 +41,7 @@ export async function renderQRCanvas(text, options = {}) {
   } = options;
 
   // Generate QR matrix using QRCode library
-  const qr = QRCode.create(text || 'FileForge', { errorCorrectionLevel: logoImg ? 'H' : errorCorrectionLevel });
+  const qr = QRCode.create(text || 'FileForgeX', { errorCorrectionLevel: logoImg ? 'H' : errorCorrectionLevel });
   const count = qr.modules.size;
   const totalModules = count + margin * 2;
   const cellSize = size / totalModules;

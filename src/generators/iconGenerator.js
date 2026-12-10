@@ -202,7 +202,7 @@ export async function buildIconPackage(img, options = {}) {
       { size: '60x60', idiom: 'iphone', scale: '3x', filename: 'AppIcon-60x60@3x.png' },
       { size: '1024x1024', idiom: 'ios-marketing', scale: '1x', filename: 'AppIcon-1024x1024.png' },
     ],
-    info: { version: 1, author: 'FileForge Icon Generator' },
+    info: { version: 1, author: 'FileForgeX Icon Generator' },
   };
   iosFolder.file('Contents.json', JSON.stringify(iosContentsJson, null, 2));
 

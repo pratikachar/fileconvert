@@ -50,7 +50,7 @@ export function setupInstall() {
   window.addEventListener('appinstalled', () => {
     deferred = null;
     btn.hidden = true;
-    toast('FileForge installed - find it on your home screen.');
+    toast('FileForgeX installed - find it on your home screen.');
   });
 
   btn.addEventListener('click', async () => {

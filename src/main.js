@@ -1,5 +1,5 @@
 /**
- * FileForge - Main Application Script
+ * FileForgeX - Main Application Script
  * Orchestrates File Conversion, Icon Generator, and QR Code Generator
  */
 
@@ -753,7 +753,7 @@ function getQRPayload() {
     case 'url':
       return $('#qr-url-input').value.trim() || 'https://example.com';
     case 'text':
-      return $('#qr-text-input').value.trim() || 'Hello from FileForge!';
+      return $('#qr-text-input').value.trim() || 'Hello from FileForgeX!';
     case 'phone': {
       const phone = $('#qr-phone-input').value.trim();
       return phone ? `tel:${phone}` : 'tel:+15550000000';
