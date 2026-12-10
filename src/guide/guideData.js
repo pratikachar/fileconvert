@@ -248,7 +248,7 @@ export const GUIDE = Object.freeze([
     title: 'Daily Tools',
     summary: 'Everyday utilities: world clock, stopwatch, countdown timer, calendar, weather, calculator and currency.',
     features: [
-      'Interactive world clock: tap the map, search any city or country, or browse every IANA time zone.',
+      'Interactive world clock: tap the map, search any city or country, or browse every IANA time zone. Scroll, pinch or use +/- to zoom, then drag to pan.',
       'Pin as many clocks as you like - each one shows the real local time, date and DST offset, and stays in your browser.',
       'Stopwatch, countdown timer and calendar view.',
       'Weather lookup and a calculator.',

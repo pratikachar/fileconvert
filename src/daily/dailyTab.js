@@ -8,6 +8,7 @@ import {
   formatHMS, monthGrid, MONTHS,
   zoneClock, localZone, zoneMeta, zoneOffset, validTimeZone,
   searchZones, nearestZone, listZones, mapPoint, lonLatFromMap, nightPath,
+  clampMapView, zoomMapView, panMapView,
   lookupCity, getWeather, createCalc,
   CURRENCIES, getRatesCached, convertMoney, rateSourceLabel,
 } from './daily.js';
@@ -31,12 +32,17 @@ let clockTimer = null;
 let watchTimer = null;
 let timerTimer = null;
 let calcKeys = null;
+let clockCleanup = null;
 
 function stopClocks() {
   for (const t of [clockTimer, watchTimer, timerTimer]) {
     if (t) clearInterval(t);
   }
   clockTimer = watchTimer = timerTimer = null;
+  if (clockCleanup) {
+    clockCleanup();
+    clockCleanup = null;
+  }
 }
 
 function toast(msg) {
@@ -114,6 +120,7 @@ function renderDailyTools() {
 
 const CLOCK_PINS_KEY = 'ffx-daily-clocks-v1';
 const MAX_CLOCK_PINS = 24;
+const MAX_MAP_ZOOM = 8;
 const DEFAULT_PIN_ZONES = ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Australia/Sydney'];
 let zoneOptionsCache = null;
 
@@ -211,7 +218,13 @@ function renderClock(el) {
       <div id="dy-clock-sug" class="dy-sug" role="listbox" hidden></div>
     </div>
     <div class="dy-map-card">
-      <svg id="dy-map" class="dy-map" viewBox="0 0 1000 500" role="img" aria-label="World map. Click a region to see its local time.">
+      <div class="dy-map-zoom" role="group" aria-label="Map zoom">
+        <button type="button" class="dy-zoom-btn" id="dy-zoom-out" aria-label="Zoom out" title="Zoom out">-</button>
+        <span class="dy-zoom-level" id="dy-zoom-level" aria-live="polite">1x</span>
+        <button type="button" class="dy-zoom-btn" id="dy-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" class="dy-zoom-btn dy-zoom-reset" id="dy-zoom-reset" aria-label="Reset zoom" title="Reset zoom">&#8634;</button>
+      </div>
+      <svg id="dy-map" class="dy-map" viewBox="0 0 1000 500" role="img" aria-label="World map. Click a region to see its local time. Scroll or pinch to zoom, drag to pan.">
         <rect x="0" y="0" width="1000" height="500" class="dy-map-sea"></rect>
         <path class="dy-map-grid" d="${grid}"></path>
         <path class="dy-map-land" d="${WORLD_MAP.path}"></path>
@@ -220,7 +233,7 @@ function renderClock(el) {
         <circle id="dy-map-marker" class="dy-map-marker" r="8" style="display:none"></circle>
       </svg>
       <div class="dy-map-hint">
-        <span id="dy-map-label">Tap the map to pick a place.</span>
+        <span id="dy-map-label">Tap the map to pick a place. Scroll or pinch to zoom.</span>
         <button type="button" class="btn-secondary btn-mini" id="dy-clock-local-btn">My location</button>
       </div>
     </div>
@@ -248,6 +261,53 @@ function renderClock(el) {
   const mapLabel = $('dy-map-label');
   const searchInput = $('dy-clock-q');
   const sugEl = $('dy-clock-sug');
+  const zoomLevelEl = $('dy-zoom-level');
+  const zoomInBtn = $('dy-zoom-in');
+  const zoomOutBtn = $('dy-zoom-out');
+  let view = { x: 0, y: 0, w: WORLD_MAP.width, h: WORLD_MAP.height };
+  let suppressClick = false;
+  let drag = null;
+  let pinch = null;
+  const pointers = new Map();
+
+  const applyView = () => {
+    svg.setAttribute('viewBox', `${view.x} ${view.y} ${view.w} ${view.h}`);
+    const level = WORLD_MAP.width / view.w;
+    zoomLevelEl.textContent = `${level >= 1.05 ? level.toFixed(1) : '1'}x`;
+    svg.classList.toggle('zoomed', view.w < WORLD_MAP.width - 0.5);
+    zoomInBtn.disabled = view.w <= WORLD_MAP.width / MAX_MAP_ZOOM + 0.5;
+    zoomOutBtn.disabled = view.w >= WORLD_MAP.width - 0.5;
+  };
+
+  const setView = (next) => {
+    view = clampMapView(next, WORLD_MAP.width, WORLD_MAP.height, MAX_MAP_ZOOM);
+    applyView();
+  };
+
+  const zoomAt = (factor, px, py) => {
+    view = zoomMapView(view, factor, px, py, WORLD_MAP.width, WORLD_MAP.height, MAX_MAP_ZOOM);
+    applyView();
+  };
+
+  const svgPoint = (clientX, clientY) => {
+    const ctm = svg.getScreenCTM && svg.getScreenCTM();
+    if (!ctm) return { x: 0, y: 0 };
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    return pt.matrixTransform(ctm.inverse());
+  };
+
+  const ensureVisible = () => {
+    if (!selected || selected.noMap || selected.lat == null || selected.lon == null) return;
+    if (view.w >= WORLD_MAP.width - 0.5) return;
+    const p = mapPoint(selected.lon, selected.lat, WORLD_MAP.width, WORLD_MAP.height);
+    const marginX = view.w * 0.12;
+    const marginY = view.h * 0.12;
+    const outside = p.x < view.x + marginX || p.x > view.x + view.w - marginX
+      || p.y < view.y + marginY || p.y > view.y + view.h - marginY;
+    if (outside) setView({ ...view, x: p.x - view.w / 2, y: p.y - view.h / 2 });
+  };
 
   const updateSelectedTime = (now = new Date()) => {
     if (!selected) return;
@@ -286,7 +346,7 @@ function renderClock(el) {
     if (!selected) {
       selectedEl.hidden = true;
       selectedEl.innerHTML = '';
-      mapLabel.textContent = 'Tap the map to pick a place.';
+      mapLabel.textContent = 'Tap the map to pick a place. Scroll or pinch to zoom.';
       placeMarker();
       return;
     }
@@ -388,6 +448,7 @@ function renderClock(el) {
       noMap: !!entry.noMap,
     };
     renderSelected();
+    ensureVisible();
   };
 
   const closeSuggestions = () => {
@@ -460,6 +521,7 @@ function renderClock(el) {
   });
 
   const onMapClick = (e) => {
+    if (suppressClick) { suppressClick = false; return; }
     const dot = e.target.closest('[data-zone]');
     if (dot) {
       const tz = dot.dataset.zone;
@@ -468,16 +530,98 @@ function renderClock(el) {
       selectZone(pin ? { ...meta, city: pin.city, country: pin.country } : meta);
       return;
     }
-    const ctm = svg.getScreenCTM && svg.getScreenCTM();
-    if (!ctm) return;
-    const pt = svg.createSVGPoint();
-    pt.x = e.clientX;
-    pt.y = e.clientY;
-    const local = pt.matrixTransform(ctm.inverse());
+    const local = svgPoint(e.clientX, e.clientY);
     const { lon, lat } = lonLatFromMap(local.x, local.y, WORLD_MAP.width, WORLD_MAP.height);
     selectZone(nearestZone(lon, lat));
   };
   svg.addEventListener('click', onMapClick);
+
+  const onWheel = (e) => {
+    e.preventDefault();
+    const p = svgPoint(e.clientX, e.clientY);
+    zoomAt(e.deltaY < 0 ? 1.28 : 1 / 1.28, p.x, p.y);
+  };
+  svg.addEventListener('wheel', onWheel, { passive: false });
+
+  zoomInBtn.addEventListener('click', () => zoomAt(1.6, view.x + view.w / 2, view.y + view.h / 2));
+  zoomOutBtn.addEventListener('click', () => zoomAt(1 / 1.6, view.x + view.w / 2, view.y + view.h / 2));
+  $('dy-zoom-reset').addEventListener('click', () => setView({
+    x: 0, y: 0, w: WORLD_MAP.width, h: WORLD_MAP.height,
+  }));
+
+  const endPointer = (e) => {
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) {
+      const moved = (drag && drag.moved) || !!pinch;
+      drag = null;
+      pinch = null;
+      svg.classList.remove('dragging');
+      if (moved) {
+        suppressClick = true;
+        setTimeout(() => { suppressClick = false; }, 0);
+      }
+    } else if (pointers.size === 1) {
+      const p = [...pointers.values()][0];
+      drag = { x: p.x, y: p.y, moved: true };
+      pinch = null;
+    }
+  };
+
+  const onPointerDown = (e) => {
+    if (e.button != null && e.button !== 0) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) {
+      drag = { x: e.clientX, y: e.clientY, moved: false };
+      pinch = null;
+      svg.classList.add('dragging');
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = {
+        startDist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+        center: svgPoint((a.x + b.x) / 2, (a.y + b.y) / 2),
+        startView: { ...view },
+      };
+      drag = null;
+    }
+  };
+
+  const onPointerMove = (e) => {
+    const prev = pointers.get(e.pointerId);
+    if (!prev) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size >= 2 && pinch) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+      const start = pinch.startView;
+      const w = Math.min(WORLD_MAP.width, Math.max(
+        WORLD_MAP.width / MAX_MAP_ZOOM,
+        start.w / (dist / pinch.startDist),
+      ));
+      const h = (w / WORLD_MAP.width) * WORLD_MAP.height;
+      const rx = (pinch.center.x - start.x) / start.w;
+      const ry = (pinch.center.y - start.y) / start.h;
+      setView({ w, x: pinch.center.x - rx * w, y: pinch.center.y - ry * h });
+      return;
+    }
+    if (!drag) return;
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    if (!dx && !dy) return;
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) drag.moved = true;
+    const ctm = svg.getScreenCTM && svg.getScreenCTM();
+    if (!ctm || !ctm.a || !ctm.d) return;
+    setView(panMapView(view, dx / ctm.a, dy / ctm.d, WORLD_MAP.width, WORLD_MAP.height, MAX_MAP_ZOOM));
+  };
+
+  svg.addEventListener('pointerdown', onPointerDown);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', endPointer);
+  window.addEventListener('pointercancel', endPointer);
+  clockCleanup = () => {
+    window.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', endPointer);
+    window.removeEventListener('pointercancel', endPointer);
+  };
 
   pinsEl.addEventListener('click', (e) => {
     const del = e.target.closest('[data-del]');
@@ -527,6 +671,7 @@ function renderClock(el) {
   renderPins();
   renderDots();
   renderSelected();
+  applyView();
   tick();
   clockTimer = setInterval(tick, 1000);
 }

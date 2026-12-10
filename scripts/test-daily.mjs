@@ -9,6 +9,7 @@ import {
   validTimeZone, localZone, prettyZone, canonicalZone, zoneMeta,
   listZones, formatOffset, zoneOffset, zoneClock, searchZones,
   distanceKm, nearestZone, mapPoint, lonLatFromMap, subsolarPoint, nightPath,
+  clampMapView, zoomMapView, panMapView,
   wmoText, geoUrl, forecastUrl, createCalc,
   CURRENCIES, ratesUrl, getRatesCached, convertMoney,
   RATE_SOURCES, normalizeRates, rateSourceLabel,
@@ -111,6 +112,28 @@ function check(name, cond, extra = '') {
   check('map: corners project', p1.x === 0 && p1.y === 0 && p2.x === 1000 && p2.y === 500 && p3.x === 500 && p3.y === 250);
   const round = lonLatFromMap(p3.x, p3.y, 1000, 500);
   check('map: inverse projection', Math.abs(round.lon) < 1e-9 && Math.abs(round.lat) < 1e-9);
+
+  const baseView = { x: 0, y: 0, w: 1000, h: 500 };
+  const z2 = zoomMapView(baseView, 2, 500, 250);
+  check('zoom: 2x centred', z2.w === 500 && z2.h === 250 && z2.x === 250 && z2.y === 125, JSON.stringify(z2));
+  const zCorner = zoomMapView(baseView, 4, 0, 0);
+  check('zoom: corner stays clamped', zCorner.w === 250 && zCorner.h === 125 && zCorner.x === 0 && zCorner.y === 0, JSON.stringify(zCorner));
+  const zPoint = zoomMapView(baseView, 2, 300, 200);
+  check('zoom: cursor point stays put', Math.abs((300 - zPoint.x) / zPoint.w - 0.3) < 1e-9 && Math.abs((200 - zPoint.y) / zPoint.h - 0.4) < 1e-9, JSON.stringify(zPoint));
+  const zMax = zoomMapView(baseView, 100, 500, 250);
+  check('zoom: caps at 8x', zMax.w === 125 && zMax.h === 62.5, JSON.stringify(zMax));
+  const zMin = zoomMapView(zMax, 0.001, 500, 250);
+  check('zoom: cannot go below 1x', zMin.w === 1000 && zMin.h === 500 && zMin.x === 0 && zMin.y === 0);
+  check('zoom: aspect ratio preserved', z2.w / z2.h === 2 && zCorner.w / zCorner.h === 2);
+
+  const panned = panMapView(z2, -100, -50);
+  check('pan: moves view with drag', panned.x === 350 && panned.y === 175 && panned.w === 500, JSON.stringify(panned));
+  const panClamp = panMapView(z2, 9999, 9999);
+  check('pan: clamps at top-left', panClamp.x === 0 && panClamp.y === 0);
+  const panR = panMapView(z2, -9999, -9999);
+  check('pan: clamps at bottom-right', panR.x === 500 && panR.y === 250, JSON.stringify(panR));
+  const zero = clampMapView({ x: -5, y: 9999, w: 0 });
+  check('view: bad size and coords clamped', zero.w === 125 && zero.h === 62.5 && zero.x === 0 && zero.y === 437.5, JSON.stringify(zero));
 
   const sunJun = subsolarPoint(new Date('2026-06-21T12:00:00Z'));
   check('sun: june solstice north', Math.abs(sunJun.lat - 23.44) < 1 && Math.abs(sunJun.lon) < 2, `${sunJun.lat.toFixed(2)} ${sunJun.lon.toFixed(2)}`);

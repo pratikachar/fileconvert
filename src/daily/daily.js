@@ -521,6 +521,49 @@ export function lonLatFromMap(x, y, width = 1000, height = 500) {
   };
 }
 
+/**
+ * Clamp a map viewport to the base map. The aspect ratio always matches the
+ * world map, and the view can never leave the 0..width / 0..height box.
+ */
+export function clampMapView(view, width = 1000, height = 500, maxZoom = 8) {
+  const minW = width / Math.max(1, maxZoom);
+  const rawW = Number(view.w);
+  const w = Math.min(width, Math.max(minW, Number.isFinite(rawW) ? rawW : width));
+  const h = (w / width) * height;
+  const maxX = Math.max(0, width - w);
+  const maxY = Math.max(0, height - h);
+  const rawX = Number(view.x);
+  const rawY = Number(view.y);
+  return {
+    w, h,
+    x: Math.min(maxX, Math.max(0, Number.isFinite(rawX) ? rawX : 0)),
+    y: Math.min(maxY, Math.max(0, Number.isFinite(rawY) ? rawY : 0)),
+  };
+}
+
+/** Zoom around a base-map point; factor > 1 zooms in. */
+export function zoomMapView(view, factor, px, py, width = 1000, height = 500, maxZoom = 8) {
+  const f = Number(factor);
+  if (!Number.isFinite(f) || f <= 0) return clampMapView(view, width, height, maxZoom);
+  const base = clampMapView(view, width, height, maxZoom);
+  const minW = width / Math.max(1, maxZoom);
+  const w = Math.min(width, Math.max(minW, base.w / f));
+  const h = (w / width) * height;
+  const rx = (Number(px) - base.x) / base.w;
+  const ry = (Number(py) - base.y) / base.h;
+  return clampMapView({ w, x: Number(px) - rx * w, y: Number(py) - ry * h }, width, height, maxZoom);
+}
+
+/** Pan by a pointer delta in base-map units (drag right -> view moves left). */
+export function panMapView(view, dx, dy, width = 1000, height = 500, maxZoom = 8) {
+  const base = clampMapView(view, width, height, maxZoom);
+  return clampMapView({
+    ...base,
+    x: base.x - (Number(dx) || 0),
+    y: base.y - (Number(dy) || 0),
+  }, width, height, maxZoom);
+}
+
 /** Approximate subsolar point (declination + longitude) for the day/night map. */
 export function subsolarPoint(now = new Date()) {
   const start = Date.UTC(now.getUTCFullYear(), 0, 1);

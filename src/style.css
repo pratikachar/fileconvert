@@ -3239,6 +3239,7 @@ html {
 }
 
 .dy-map-card {
+  position: relative;
   margin-bottom: 12px;
   border: 1px solid var(--border-color);
   border-radius: 14px;
@@ -3250,7 +3251,65 @@ html {
   width: 100%;
   height: auto;
   cursor: crosshair;
-  touch-action: manipulation;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dy-map.zoomed {
+  cursor: grab;
+}
+.dy-map.dragging {
+  cursor: grabbing;
+}
+.dy-map-zoom {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: rgba(10, 12, 24, 0.78);
+  box-shadow: var(--shadow-sm);
+}
+.dy-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.dy-zoom-btn:hover {
+  background: var(--bg-glass-strong);
+  color: var(--accent-cyan);
+}
+.dy-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.dy-zoom-btn:disabled:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+.dy-zoom-level {
+  min-width: 32px;
+  color: var(--text-secondary);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 .dy-map-sea {
   fill: rgba(22, 34, 64, 0.55);
