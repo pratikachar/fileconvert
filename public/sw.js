@@ -45,6 +45,18 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(fetch(event.request));
 });
 
+// Alarm notifications: tapping one focuses the app, or opens it.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of all) {
+      if ('focus' in client) return client.focus();
+    }
+    return self.clients.openWindow('/');
+  })());
+});
+
 // Minimal IndexedDB (mirrors src/utils/sharedInbox.js - kept dependency-free
 // because classic service workers cannot import app modules).
 function idbOpen() {

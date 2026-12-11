@@ -13,6 +13,7 @@ import {
   clampMapView, zoomMapView, panMapView,
   wmoText, geoUrl, forecastUrl, createCalc,
   evalExpression, formatCalcNumber, parseStatsInput, statsSummary, linearRegression,
+  ALARM_DAY_LABELS, parseAlarmTime, alarmDaySummary, nextAlarmAt, alarmDueKey,
   CURRENCIES, ratesUrl, getRatesCached, convertMoney,
   RATE_SOURCES, normalizeRates, rateSourceLabel,
 } from '../src/daily/daily.js';
@@ -336,6 +337,49 @@ function check(name, cond, extra = '') {
   check('regression: needs two points', linearRegression([[1, 2]]) === null && linearRegression([]) === null);
   check('regression: vertical data rejected', linearRegression([[2, 1], [2, 5]]) === null);
   check('regression: flat y gives r=0', near(linearRegression([[1, 3], [2, 3], [3, 3]]).r, 0));
+}
+
+{
+  // Alarms: parsing, day summaries, next occurrence, one-shot dedupe.
+  check('alarm: time parsed', JSON.stringify(parseAlarmTime('07:30')) === '{"h":7,"m":30,"minutes":450}');
+  check('alarm: short hour parsed', parseAlarmTime('7:05').minutes === 425);
+  check('alarm: invalid times rejected', parseAlarmTime('24:00') === null && parseAlarmTime('7:5') === null && parseAlarmTime('') === null && parseAlarmTime(null) === null);
+
+  check('alarm: day summary defaults to once', alarmDaySummary([]) === 'Once');
+  check('alarm: every day', alarmDaySummary([0, 1, 2, 3, 4, 5, 6]) === 'Every day');
+  check('alarm: weekdays', alarmDaySummary([1, 2, 3, 4, 5]) === 'Weekdays');
+  check('alarm: weekends', alarmDaySummary([0, 6]) === 'Weekends');
+  check('alarm: named days', alarmDaySummary([5, 1, 3, 1]) === 'Mon, Wed, Fri', alarmDaySummary([5, 1, 3, 1]));
+  check('alarm: bad day values filtered', alarmDaySummary([9, -1, 2, 'x']) === 'Tue');
+  check('alarm: day label table', ALARM_DAY_LABELS.length === 7 && ALARM_DAY_LABELS[1] === 'Mon');
+
+  // 11 Dec 2026 is a Friday.
+  const friMorning = new Date(2026, 11, 11, 6, 0, 0);
+  const friAfter = new Date(2026, 11, 11, 8, 0, 0);
+  const once = { time: '07:30', days: [] };
+  const todayNext = nextAlarmAt(once, friMorning);
+  check('alarm: next is today when still ahead', todayNext.getDate() === 11 && todayNext.getHours() === 7 && todayNext.getMinutes() === 30, String(todayNext));
+  const tomorrowNext = nextAlarmAt(once, friAfter);
+  check('alarm: once rolls to tomorrow', tomorrowNext.getDate() === 12 && tomorrowNext.getDay() === 6, String(tomorrowNext));
+  const weekday = { time: '07:30', days: [1, 2, 3, 4, 5] };
+  const mondayNext = nextAlarmAt(weekday, friAfter);
+  check('alarm: weekdays skip the weekend', mondayNext.getDate() === 14 && mondayNext.getDay() === 1, String(mondayNext));
+  const sunday = { time: '09:15', days: [0] };
+  const sundayNext = nextAlarmAt(sunday, friAfter);
+  check('alarm: single day lands on Sunday', sundayNext.getDay() === 0 && sundayNext.getDate() === 13 && sundayNext.getMinutes() === 15, String(sundayNext));
+  const exactly = nextAlarmAt(once, new Date(2026, 11, 11, 7, 30, 0));
+  check('alarm: exactly now moves to next occurrence', exactly.getDate() === 12, String(exactly));
+  check('alarm: malformed alarm has no next run', nextAlarmAt({ time: '99:99' }) === null && nextAlarmAt(null) === null);
+
+  const at730 = new Date(2026, 11, 11, 7, 30, 20);
+  const live = { time: '07:30', days: [], enabled: true, lastFired: null };
+  check('alarm: due key at the right minute', alarmDueKey(live, at730) === '2026-12-11-07:30', String(alarmDueKey(live, at730)));
+  check('alarm: not due a minute later', alarmDueKey(live, new Date(2026, 11, 11, 7, 31)) === null);
+  check('alarm: fired key cannot ring twice', alarmDueKey({ ...live, lastFired: '2026-12-11-07:30' }, at730) === null);
+  check('alarm: disabled never due', alarmDueKey({ ...live, enabled: false }, at730) === null);
+  check('alarm: wrong weekday not due', alarmDueKey({ ...live, days: [1] }, at730) === null);
+  check('alarm: matching weekday due', alarmDueKey({ ...live, days: [5] }, at730) === '2026-12-11-07:30');
+  check('alarm: invalid time never due', alarmDueKey({ ...live, time: '25:00' }, at730) === null);
 }
 
 console.log(`${pass} checks passed, ${fails.length} failed`);

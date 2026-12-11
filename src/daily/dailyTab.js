@@ -11,6 +11,7 @@ import {
   clampMapView, zoomMapView, panMapView,
   lookupCity, getWeather, createCalc, evalExpression, formatCalcNumber,
   parseStatsInput, statsSummary, linearRegression,
+  ALARM_DAY_LABELS, parseAlarmTime, alarmDaySummary, nextAlarmAt, alarmDueKey,
   CURRENCIES, getRatesCached, convertMoney, rateSourceLabel,
 } from './daily.js';
 import { WORLD_MAP } from './worldMap.js';
@@ -22,6 +23,7 @@ export const DAILY_TOOLS = [
   { id: 'clock', label: '🕐 Clock', short: '🕐 Clock' },
   { id: 'watch', label: '⏱ Stopwatch', short: '⏱ Watch' },
   { id: 'timer', label: '⏲ Timer', short: '⏲ Timer' },
+  { id: 'alarm', label: '⏰ Alarms', short: '⏰ Alarm' },
   { id: 'calendar', label: '📅 Calendar', short: '📅 Cal' },
   { id: 'weather', label: '⛅ Weather', short: '⛅ Sky' },
   { id: 'calc', label: '🧮 Calculator', short: '🧮 Calc' },
@@ -38,6 +40,13 @@ let calcMode = 'basic';
 let sciAngle = 'deg';
 let sciAns = null;
 let sciHistory = [];
+
+const ALARMS_KEY = 'ffx-daily-alarms-v1';
+const MAX_ALARMS = 20;
+let alarmTimer = null;
+let alarmListRefresh = null;
+let ringing = null;
+let alarmCtx = null;
 
 function stopClocks() {
   for (const t of [clockTimer, watchTimer, timerTimer]) {
@@ -64,11 +73,31 @@ function toast(msg) {
   t._timer = setTimeout(() => t.classList.remove('show'), 3200);
 }
 
+/* Mobile browsers only let audio start after a tap. Creating and resuming the
+   context while the user is pressing Add alarm unlocks sound for later rings. */
+function primeAlarmAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    if (!alarmCtx) alarmCtx = new AC();
+    if (alarmCtx.state === 'suspended') alarmCtx.resume();
+    const o = alarmCtx.createOscillator();
+    const g = alarmCtx.createGain();
+    g.gain.value = 0.0001;
+    o.connect(g);
+    g.connect(alarmCtx.destination);
+    o.start();
+    o.stop(alarmCtx.currentTime + 0.01);
+  } catch { /* sound stays optional */ }
+}
+
 function alarm() {
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    const ac = new AC();
+    if (!alarmCtx) alarmCtx = new AC();
+    if (alarmCtx.state === 'suspended') alarmCtx.resume();
+    const ac = alarmCtx;
     [0, 0.35, 0.7].forEach((off) => {
       const o = ac.createOscillator();
       const g = ac.createGain();
@@ -82,8 +111,170 @@ function alarm() {
       o.start(t0);
       o.stop(t0 + 0.32);
     });
-    setTimeout(() => ac.close(), 1500);
   } catch { /* silent alarm is better than a crash */ }
+}
+
+/* ---------------- alarms (storage, scheduler, ringing banner) ---------------- */
+
+function loadAlarms() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ALARMS_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((a) => a && parseAlarmTime(a.time))
+      .slice(0, MAX_ALARMS)
+      .map((a) => ({
+        id: String(a.id || newAlarmId()),
+        time: a.time,
+        label: String(a.label || '').slice(0, 40),
+        days: Array.isArray(a.days)
+          ? a.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+          : [],
+        enabled: a.enabled !== false,
+        lastFired: typeof a.lastFired === 'string' ? a.lastFired : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function saveAlarms(list) {
+  try { localStorage.setItem(ALARMS_KEY, JSON.stringify(list)); } catch { /* private mode */ }
+}
+
+function newAlarmId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function ensureAlarmBanner() {
+  let b = $('ffx-alarm-banner');
+  if (b) return b;
+  b = document.createElement('div');
+  b.id = 'ffx-alarm-banner';
+  b.className = 'alarm-banner';
+  b.hidden = true;
+  b.setAttribute('role', 'alert');
+  b.setAttribute('aria-live', 'assertive');
+  b.innerHTML = `
+    <span class="alarm-bell" aria-hidden="true">⏰</span>
+    <div class="alarm-copy">
+      <strong data-alarm-time>07:00</strong>
+      <span data-alarm-label>Alarm</span>
+    </div>
+    <button type="button" class="btn-secondary btn-mini" data-alarm-snooze>Snooze 5 min</button>
+    <button type="button" class="btn-primary btn-mini" data-alarm-stop>Stop</button>`;
+  b.querySelector('[data-alarm-stop]').addEventListener('click', stopRinging);
+  b.querySelector('[data-alarm-snooze]').addEventListener('click', () => {
+    if (ringing) snoozeAlarm(ringing.alarm);
+  });
+  document.body.appendChild(b);
+  return b;
+}
+
+function stopRinging() {
+  if (ringing) {
+    clearInterval(ringing.beep);
+    clearTimeout(ringing.auto);
+    ringing = null;
+  }
+  const b = $('ffx-alarm-banner');
+  if (b) b.hidden = true;
+}
+
+function ringAlarm(a) {
+  stopRinging();
+  const banner = ensureAlarmBanner();
+  banner.querySelector('[data-alarm-time]').textContent = a.time;
+  banner.querySelector('[data-alarm-label]').textContent = a.label || 'Alarm';
+  banner.hidden = false;
+  alarm();
+  ringing = {
+    alarm: a,
+    beep: setInterval(alarm, 3000),
+    auto: setTimeout(stopRinging, 60000),
+  };
+}
+
+function snoozeAlarm(a) {
+  const target = new Date(Date.now() + 5 * 60000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const time = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
+  const list = loadAlarms();
+  if (list.length < MAX_ALARMS) {
+    list.push({
+      id: newAlarmId(),
+      time,
+      label: `${a.label || 'Alarm'} (snoozed)`,
+      days: [],
+      enabled: true,
+      lastFired: null,
+    });
+    saveAlarms(list);
+  } else {
+    toast(`Up to ${MAX_ALARMS} alarms - remove one before snoozing.`);
+  }
+  stopRinging();
+  if (alarmListRefresh) alarmListRefresh();
+  toast(`Snoozed to ${time}.`);
+}
+
+async function notifyAlarm(a) {
+  const title = `⏰ ${a.time}`;
+  const body = a.label || 'Alarm';
+  try {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {
+      toast(`${title} · ${body}`);
+      return;
+    }
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, {
+          body,
+          tag: 'ffx-alarm',
+          renotify: true,
+          requireInteraction: true,
+          icon: '/icons/icon-192.png',
+          badge: '/icons/icon-192.png',
+          data: { url: '/' },
+        });
+        return;
+      }
+    }
+    new Notification(title, { body, tag: 'ffx-alarm', icon: '/icons/icon-192.png' });
+  } catch {
+    toast(`${title} · ${body}`);
+  }
+}
+
+function startAlarmScheduler() {
+  if (alarmTimer) return;
+  let lastRefresh = Date.now();
+  const tick = () => {
+    const now = new Date();
+    const list = loadAlarms();
+    let changed = false;
+    for (const a of list) {
+      const key = alarmDueKey(a, now);
+      if (!key) continue;
+      a.lastFired = key;
+      if (!a.days.length) a.enabled = false; // one-shot alarms ring once
+      changed = true;
+      ringAlarm(a);
+      notifyAlarm(a);
+    }
+    if (changed) {
+      saveAlarms(list);
+      lastRefresh = now.getTime();
+      if (alarmListRefresh) alarmListRefresh();
+    } else if (alarmListRefresh && now.getTime() - lastRefresh > 60000) {
+      // Keep "next in 19 min" honest without touching the add form.
+      lastRefresh = now.getTime();
+      alarmListRefresh();
+    }
+  };
+  alarmTimer = setInterval(tick, 5000);
+  tick();
 }
 
 export function setupDailyTab() {
@@ -111,6 +302,10 @@ export function setupDailyTab() {
     });
   });
   renderDailyTools();
+  startAlarmScheduler();
+  window.addEventListener('storage', (e) => {
+    if (e.key === ALARMS_KEY && alarmListRefresh) alarmListRefresh();
+  });
   renderDailyPanel();
 }
 
@@ -1031,8 +1226,164 @@ function renderStatsCalc(pane) {
 }
 
 
+/* ---------------- alarms UI ---------------- */
+
+function renderAlarms(el) {
+  const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  let days = [];
+
+  el.innerHTML = `
+    <div class="dy-alarm-add">
+      <input type="time" id="dy-alarm-time" class="form-input dy-alarm-time" value="07:00" step="60" aria-label="Alarm time" />
+      <input type="text" id="dy-alarm-label" class="form-input" maxlength="40" placeholder="Label (optional)" aria-label="Alarm label" />
+    </div>
+    <div id="dy-alarm-days" class="dy-alarm-days" role="group" aria-label="Repeat days">
+      ${ALARM_DAY_LABELS.map((d, i) => `<button type="button" class="dy-day" data-day="${i}" aria-pressed="false" aria-label="${DAY_FULL[i]}">${d.slice(0, 2)}</button>`).join('')}
+    </div>
+    <div class="editor-actions">
+      <button type="button" class="btn-primary btn-mini" id="dy-alarm-add-btn">Add alarm</button>
+    </div>
+    <div class="dy-alarm-notify-row">
+      <button type="button" class="btn-secondary btn-mini" id="dy-alarm-notify">Enable notifications</button>
+      <span class="dy-alarm-status" id="dy-alarm-status"></span>
+    </div>
+    <div id="dy-alarm-list" class="dy-alarm-list"></div>
+    <p class="editor-hint">No days selected = rings once at the next occurrence. Alarms are checked every 5 seconds while FileForgeX is open. Browsers pause background web apps, so keep the app open - installing it as an app gives Android a better chance of showing the notification.</p>`;
+
+  const listEl = $('dy-alarm-list');
+  const labelInput = $('dy-alarm-label');
+  const timeInput = $('dy-alarm-time');
+
+  const relativeTo = (date) => {
+    if (!date) return 'no upcoming time';
+    const mins = Math.max(0, Math.round((date.getTime() - Date.now()) / 60000));
+    const d = Math.floor(mins / 1440);
+    const h = Math.floor((mins % 1440) / 60);
+    const m = mins % 60;
+    if (d > 0) return `next in ${d}d ${h}h`;
+    if (h > 0) return `next in ${h}h ${m}m`;
+    return `next in ${m} min`;
+  };
+
+  const renderList = () => {
+    const alarms = loadAlarms().sort((a, b) => parseAlarmTime(a.time).minutes - parseAlarmTime(b.time).minutes);
+    if (!alarms.length) {
+      listEl.innerHTML = '<p class="editor-hint">No alarms yet. Pick a time above and press Add alarm.</p>';
+      return;
+    }
+    listEl.innerHTML = alarms.map((a) => {
+      const next = a.enabled ? nextAlarmAt(a) : null;
+      const meta = a.enabled ? `${alarmDaySummary(a.days)} · ${relativeTo(next)}` : 'Off';
+      return `<div class="dy-alarm${a.enabled ? '' : ' off'}">
+        <div class="dy-alarm-main">
+          <strong>${escapeHtml(a.time)}</strong>
+          <span class="dy-alarm-meta">${escapeHtml(meta)}</span>
+          ${a.label ? `<span class="dy-alarm-sub">${escapeHtml(a.label)}</span>` : ''}
+        </div>
+        <label class="dy-switch" title="Enable or pause this alarm">
+          <input type="checkbox" data-alarm-toggle="${escapeHtml(a.id)}" ${a.enabled ? 'checked' : ''} aria-label="Enable alarm ${escapeHtml(a.time)}" />
+          <span></span>
+        </label>
+        <button type="button" class="dy-alarm-del" data-alarm-del="${escapeHtml(a.id)}" aria-label="Delete alarm ${escapeHtml(a.time)}">✕</button>
+      </div>`;
+    }).join('');
+  };
+
+  $('dy-alarm-days').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-day]');
+    if (!b) return;
+    const d = Number(b.dataset.day);
+    days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d];
+    b.setAttribute('aria-pressed', String(days.includes(d)));
+  });
+
+  const resetDays = () => {
+    days = [];
+    el.querySelectorAll('#dy-alarm-days [data-day]').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+  };
+
+  $('dy-alarm-add-btn').addEventListener('click', () => {
+    primeAlarmAudio();
+    const time = timeInput.value;
+    if (!parseAlarmTime(time)) {
+      toast('Pick a valid time first.');
+      timeInput.focus();
+      return;
+    }
+    const alarms = loadAlarms();
+    if (alarms.length >= MAX_ALARMS) {
+      toast(`Up to ${MAX_ALARMS} alarms - remove one first.`);
+      return;
+    }
+    alarms.push({
+      id: newAlarmId(),
+      time,
+      label: labelInput.value.trim().slice(0, 40),
+      days: [...days],
+      enabled: true,
+      lastFired: null,
+    });
+    saveAlarms(alarms);
+    labelInput.value = '';
+    resetDays();
+    renderList();
+    toast(`Alarm set for ${time}.`);
+  });
+
+  listEl.addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-alarm-toggle]');
+    if (!cb) return;
+    const id = cb.dataset.alarmToggle;
+    const alarms = loadAlarms();
+    const a = alarms.find((x) => x.id === id);
+    if (!a) return;
+    a.enabled = cb.checked;
+    saveAlarms(alarms);
+    renderList();
+  });
+
+  listEl.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-alarm-del]');
+    if (!del) return;
+    saveAlarms(loadAlarms().filter((x) => x.id !== del.dataset.alarmDel));
+    renderList();
+    toast('Alarm removed.');
+  });
+
+  const notifyBtn = $('dy-alarm-notify');
+  const statusEl = $('dy-alarm-status');
+  const updateNotify = () => {
+    if (typeof Notification === 'undefined') {
+      notifyBtn.disabled = true;
+      notifyBtn.textContent = 'No notifications';
+      statusEl.textContent = 'This browser has no notification support - the alarm still rings in the page.';
+      return;
+    }
+    const perm = Notification.permission;
+    notifyBtn.disabled = perm === 'denied';
+    notifyBtn.textContent = perm === 'granted' ? 'Notifications on' : perm === 'denied' ? 'Notifications blocked' : 'Enable notifications';
+    statusEl.textContent = perm === 'granted'
+      ? 'System notifications are allowed while the app is open.'
+      : perm === 'denied'
+        ? 'Re-allow notifications in your browser site settings.'
+        : 'Optional - alarms ring inside the app without this.';
+  };
+  notifyBtn.addEventListener('click', async () => {
+    primeAlarmAudio();
+    if (typeof Notification === 'undefined') return;
+    try { await Notification.requestPermission(); } catch { /* older browsers */ }
+    updateNotify();
+  });
+  updateNotify();
+
+  renderList();
+  alarmListRefresh = renderList;
+}
+
+
 function renderDailyPanel() {
   stopClocks();
+  alarmListRefresh = null;
   const el = $('daily-panel');
   const t = activeTool;
 
@@ -1146,6 +1497,11 @@ function renderDailyPanel() {
       arm();
     });
     arm();
+    return;
+  }
+
+  if (t === 'alarm') {
+    renderAlarms(el);
     return;
   }
 

@@ -103,6 +103,68 @@ export function dateFacts(year, month, day, today = new Date()) {
   };
 }
 
+/* ---------------- alarms (pure scheduling) ---------------- */
+
+export const ALARM_DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** "07:30" -> { h: 7, m: 30, minutes: 450 }; null when malformed. */
+export function parseAlarmTime(value) {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value == null ? '' : value).trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h > 23 || m > 59) return null;
+  return { h, m, minutes: h * 60 + m };
+}
+
+function alarmDays(days) {
+  return [...new Set((Array.isArray(days) ? days : [])
+    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b);
+}
+
+/** "Once", "Every day", "Weekdays", "Weekends" or "Mon, Wed, Fri". */
+export function alarmDaySummary(days) {
+  const set = alarmDays(days);
+  if (!set.length) return 'Once';
+  if (set.length === 7) return 'Every day';
+  if (set.length === 5 && set.every((d) => d >= 1 && d <= 5)) return 'Weekdays';
+  if (set.length === 2 && set[0] === 0 && set[1] === 6) return 'Weekends';
+  return set.map((d) => ALARM_DAY_LABELS[d]).join(', ');
+}
+
+/** Next local Date this alarm should ring, or null. */
+export function nextAlarmAt(alarm, from = new Date()) {
+  const t = parseAlarmTime(alarm && alarm.time);
+  if (!t) return null;
+  const days = alarmDays(alarm.days);
+  for (let i = 0; i <= 7; i++) {
+    const cand = new Date(
+      from.getFullYear(), from.getMonth(), from.getDate() + i,
+      t.h, t.m, 0, 0,
+    );
+    if (cand.getTime() <= from.getTime()) continue;
+    if (!days.length || days.includes(cand.getDay())) return cand;
+  }
+  return null;
+}
+
+/**
+ * Key for the exact minute the alarm is due, or null. The key is stored as
+ * `lastFired`, which is what stops the 5-second scheduler from ringing twice
+ * in the same minute.
+ */
+export function alarmDueKey(alarm, now = new Date()) {
+  if (!alarm || alarm.enabled === false) return null;
+  const t = parseAlarmTime(alarm.time);
+  if (!t) return null;
+  if (now.getHours() !== t.h || now.getMinutes() !== t.m) return null;
+  const days = alarmDays(alarm.days);
+  if (days.length && !days.includes(now.getDay())) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  const key = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(t.h)}:${pad(t.m)}`;
+  return key === alarm.lastFired ? null : key;
+}
+
 /* ---------------- world clock (built-in Intl + bundled city list) ---------------- */
 
 /* [city, country, IANA zone, lat, lon] - major cities only; clicking the map
