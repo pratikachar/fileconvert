@@ -250,15 +250,17 @@ export const GUIDE = Object.freeze([
     features: [
       'Interactive world clock: tap the map, search any city or country, or browse every IANA time zone. Scroll, pinch or use +/- to zoom, then drag to pan.',
       'Pin as many clocks as you like - each one shows the real local time, date and DST offset, and stays in your browser.',
-      'Stopwatch, countdown timer and calendar view.',
-      'Weather lookup and a calculator.',
+      'Stopwatch and countdown timer, plus a calendar that jumps by month or year and shows the ISO week, day of the year and weekday for any date you pick.',
+      'Weather lookup, and a calculator with Basic, Scientific (brackets, powers, trig, logs, constants, factorial) and Statistics (mean, spread, quartiles, correlation, regression) modes.',
       'Currency conversion with editable rates.',
     ],
     howto: [
       'Pick a tool from the rail.',
       'In Clock, search a place or tap the map, then press Pin clock to keep it in My clocks.',
+      'In Calendar, use the year box or « » to reach any year; scroll to a day and tap it to see its ISO week and day of the year.',
+      'In Calculator, switch Basic / Scientific / Statistics with the tabs above the keypad.',
       'Change cities, dates or values directly in the panel.',
-      'Timers keep running while you switch tabs.',
+      'Clocks and timers stop when you leave Daily; other tabs keep working while you switch around.',
     ],
     fixes: [
       'Weather needs a connection for the forecast; other tools work offline.',

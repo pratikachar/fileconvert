@@ -27,7 +27,7 @@ export const MONTHS = [
 
 /**
  * Month grid, weeks start Monday. Returns
- * { year, month, weeks: [[day|null × 7], ...] }.
+ * { year, month, weeks: [[day|null x 7], ...] }.
  */
 export function monthGrid(year, month) {
   const first = new Date(year, month, 1);
@@ -41,6 +41,66 @@ export function monthGrid(year, month) {
     weeks.push(week);
   }
   return { year, month, weeks };
+}
+
+/* Weekday names in JS getDay() order (0 = Sunday). */
+export const WEEKDAYS = [
+  'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+];
+
+export const CALENDAR_MIN_YEAR = 100;
+export const CALENDAR_MAX_YEAR = 9999;
+
+/** Keep a year inside the range Date can handle without 1900-wrapping. */
+export function clampDateYear(year) {
+  const n = Math.trunc(Number(year));
+  if (!Number.isFinite(n)) return new Date().getFullYear();
+  return Math.min(CALENDAR_MAX_YEAR, Math.max(CALENDAR_MIN_YEAR, n));
+}
+
+/** ISO-8601 week number and its week-year (weeks start Monday). */
+export function isoWeek(year, month, day) {
+  const d = new Date(Date.UTC(year, month, day));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const weekYear = d.getUTCFullYear();
+  const yearStart = Date.UTC(weekYear, 0, 1);
+  return {
+    week: Math.ceil(((d.getTime() - yearStart) / 86400000 + 1) / 7),
+    year: weekYear,
+  };
+}
+
+/**
+ * Everything the calendar shows about one day: weekday, ISO week, position in
+ * the year, month length, leap status and the distance from today. Pure (the
+ * only input that defaults to "now" is `today`), so the UI and tests agree.
+ */
+export function dateFacts(year, month, day, today = new Date()) {
+  const y = clampDateYear(year);
+  const m = Math.min(11, Math.max(0, Math.trunc(Number(month)) || 0));
+  const monthDays = new Date(y, m + 1, 0).getDate();
+  const d = Math.min(monthDays, Math.max(1, Math.trunc(Number(day)) || 1));
+  const leap = new Date(y, 2, 0).getDate() === 29;
+  const daysInYear = leap ? 366 : 365;
+  const dayOfYear = Math.round((Date.UTC(y, m, d) - Date.UTC(y, 0, 1)) / 86400000) + 1;
+  const iso = isoWeek(y, m, d);
+  const wd = new Date(y, m, d).getDay();
+  const dayDiff = Math.round(
+    (Date.UTC(y, m, d) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000
+  );
+  return {
+    year: y, month: m, day: d,
+    weekday: WEEKDAYS[wd],
+    weekdayShort: WEEKDAYS[wd].slice(0, 3),
+    isoWeek: iso.week,
+    isoWeekYear: iso.year,
+    dayOfYear,
+    daysInYear,
+    daysInMonth: monthDays,
+    leap,
+    dayDiff,
+  };
 }
 
 /* ---------------- world clock (built-in Intl + bundled city list) ---------------- */
@@ -602,7 +662,7 @@ export function nightPath(now = new Date(), width = 1000, height = 500, step = 2
 
 /**
  * Tiny calculator state machine - pure, so every key path is unit-tested.
- * Immediate execution: 2 + 3 × 4 = 20 (no precedence, like hardware calcs).
+ * Immediate execution: 2 + 3 x 4 = 20 (no precedence, like hardware calcs).
  */
 export function createCalc() {
   let cur = '0';
@@ -699,6 +759,352 @@ export function createCalc() {
       cur = fmt(num() / 100);
     },
   };
+}
+
+/* ---------------- scientific calculator (expression evaluator) ---------------- */
+
+class CalcError extends Error {}
+
+const CALC_DEG = Math.PI / 180;
+const calcToRad = (x, deg) => (deg ? x * CALC_DEG : x);
+const calcFromRad = (x, deg) => (deg ? x / CALC_DEG : x);
+
+function factorialOf(x) {
+  if (!Number.isInteger(x) || x < 0) throw new CalcError('Factorial needs a whole number 0-170');
+  if (x > 170) throw new CalcError('Factorial is too large');
+  let r = 1;
+  for (let k = 2; k <= x; k++) r *= k;
+  return r;
+}
+
+const CALC_FUNCTIONS = {
+  sin: (a, deg) => Math.sin(calcToRad(a[0], deg)),
+  cos: (a, deg) => Math.cos(calcToRad(a[0], deg)),
+  tan: (a, deg) => Math.tan(calcToRad(a[0], deg)),
+  asin: (a, deg) => calcFromRad(Math.asin(a[0]), deg),
+  acos: (a, deg) => calcFromRad(Math.acos(a[0]), deg),
+  atan: (a, deg) => calcFromRad(Math.atan(a[0]), deg),
+  atan2: (a, deg) => calcFromRad(Math.atan2(a[0], a[1]), deg),
+  sinh: (a) => Math.sinh(a[0]),
+  cosh: (a) => Math.cosh(a[0]),
+  tanh: (a) => Math.tanh(a[0]),
+  ln: (a) => {
+    if (a[0] <= 0) throw new CalcError('ln needs a positive number');
+    return Math.log(a[0]);
+  },
+  log: (a) => {
+    if (a[0] <= 0) throw new CalcError('log needs a positive number');
+    return Math.log10(a[0]);
+  },
+  log2: (a) => {
+    if (a[0] <= 0) throw new CalcError('log2 needs a positive number');
+    return Math.log2(a[0]);
+  },
+  sqrt: (a) => {
+    if (a[0] < 0) throw new CalcError('sqrt of a negative number');
+    return Math.sqrt(a[0]);
+  },
+  cbrt: (a) => Math.cbrt(a[0]),
+  abs: (a) => Math.abs(a[0]),
+  exp: (a) => Math.exp(a[0]),
+  round: (a) => Math.round(a[0]),
+  floor: (a) => Math.floor(a[0]),
+  ceil: (a) => Math.ceil(a[0]),
+  sign: (a) => Math.sign(a[0]),
+  mod: (a) => {
+    if (a[1] === 0) throw new CalcError('mod by zero');
+    return a[0] % a[1];
+  },
+  pow: (a) => Math.pow(a[0], a[1]),
+  min: (a) => Math.min(...a),
+  max: (a) => Math.max(...a),
+  fact: (a) => factorialOf(a[0]),
+};
+
+const CALC_CONSTANTS = { pi: Math.PI, 'π': Math.PI, e: Math.E, tau: Math.PI * 2 };
+const CALC_ARITY = { atan2: [2, 2], mod: [2, 2], pow: [2, 2], min: [1, Infinity], max: [1, Infinity] };
+
+function tokenizeCalc(input) {
+  const s = String(input)
+    .replace(/[×✕]/g, '*')
+    .replace(/[÷]/g, '/')
+    .replace(/[−–—]/g, '-')
+    .replace(/\*\*/g, '^');
+  const tokens = [];
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (/\s/.test(c)) { i++; continue; }
+    if (/[0-9.]/.test(c)) {
+      const start = i;
+      let dots = 0;
+      while (i < s.length && /[0-9.]/.test(s[i])) {
+        if (s[i] === '.' && ++dots > 1) break;
+        i++;
+      }
+      if (s[i] === 'e' || s[i] === 'E') {
+        let j = i + 1;
+        if (s[j] === '+' || s[j] === '-') j++;
+        if (/[0-9]/.test(s[j] || '')) {
+          i = j;
+          while (i < s.length && /[0-9]/.test(s[i])) i++;
+        }
+      }
+      const value = Number(s.slice(start, i));
+      if (!Number.isFinite(value)) throw new CalcError(`"${s.slice(start, i)}" is not a number`);
+      tokens.push({ t: 'num', v: value });
+      continue;
+    }
+    if (/[a-zA-Zπ]/.test(c)) {
+      const start = i;
+      while (i < s.length && /[a-zA-Z0-9π]/.test(s[i])) i++;
+      tokens.push({ t: 'id', v: s.slice(start, i).toLowerCase() });
+      continue;
+    }
+    if ('()%!,'.includes(c)) {
+      tokens.push({ t: c });
+      i++;
+      continue;
+    }
+    if ('+-*/^'.includes(c)) {
+      tokens.push({ t: c });
+      i++;
+      continue;
+    }
+    throw new CalcError(`Unexpected "${c}"`);
+  }
+  return tokens;
+}
+
+/* Allow 2pi, 3(4+5), (1+2)(3+4), 2sin(30) without typing x. */
+function withImplicitMultiply(tokens) {
+  const endsValue = (t) =>
+    t.t === 'num' || t.t === ')' || t.t === '!' || t.t === '%'
+    || (t.t === 'id' && t.v in CALC_CONSTANTS);
+  const startsValue = (t) => t.t === 'num' || t.t === '(' || t.t === 'id';
+  const out = [];
+  for (const tk of tokens) {
+    const prev = out[out.length - 1];
+    if (prev && endsValue(prev) && startsValue(tk)) out.push({ t: '*' });
+    out.push(tk);
+  }
+  return out;
+}
+
+function parseCalcTokens(tokens, angleDeg) {
+  let i = 0;
+  const peek = () => tokens[i];
+  const is = (t) => !!peek() && peek().t === t;
+  const eat = (t) => {
+    if (!is(t)) return false;
+    i++;
+    return true;
+  };
+
+  function primary() {
+    const tk = peek();
+    if (!tk) throw new CalcError('Incomplete expression');
+    if (tk.t === 'num') { i++; return tk.v; }
+    if (tk.t === '(') {
+      i++;
+      const v = expr();
+      if (!eat(')')) throw new CalcError('Missing )');
+      return v;
+    }
+    if (tk.t === 'id') {
+      i++;
+      if (tk.v in CALC_CONSTANTS) return CALC_CONSTANTS[tk.v];
+      const fn = CALC_FUNCTIONS[tk.v];
+      if (!fn) throw new CalcError(`Unknown "${tk.v}"`);
+      if (!eat('(')) throw new CalcError(`${tk.v} needs brackets`);
+      const args = [];
+      if (!is(')')) {
+        args.push(expr());
+        while (eat(',')) args.push(expr());
+      }
+      if (!eat(')')) throw new CalcError('Missing )');
+      const [lo, hi] = CALC_ARITY[tk.v] || [1, 1];
+      if (args.length < lo || args.length > hi) {
+        const want = lo === hi ? String(lo) : `${lo}+`;
+        throw new CalcError(`${tk.v} expects ${want} value${lo === 1 && hi === 1 ? '' : 's'}`);
+      }
+      return fn(args, angleDeg);
+    }
+    throw new CalcError('Unexpected token');
+  }
+
+  function postfix() {
+    let v = primary();
+    for (;;) {
+      if (eat('!')) v = factorialOf(v);
+      else if (eat('%')) v /= 100;
+      else return v;
+    }
+  }
+
+  function power() {
+    const base = postfix();
+    if (eat('^')) return Math.pow(base, unary());
+    return base;
+  }
+
+  function unary() {
+    if (eat('+')) return unary();
+    if (eat('-')) return -unary();
+    return power();
+  }
+
+  function term() {
+    let v = unary();
+    for (;;) {
+      if (eat('*')) v *= unary();
+      else if (eat('/')) {
+        const d = unary();
+        if (d === 0) throw new CalcError('Divide by zero');
+        v /= d;
+      } else return v;
+    }
+  }
+
+  function expr() {
+    let v = term();
+    for (;;) {
+      if (eat('+')) v += term();
+      else if (eat('-')) v -= term();
+      else return v;
+    }
+  }
+
+  const value = expr();
+  if (i < tokens.length) throw new CalcError('Unexpected input');
+  return value;
+}
+
+/**
+ * Evaluate a scientific expression. Degrees by default; pass
+ * `{ angle: 'rad' }` for radians. Returns `{ ok, value }` or
+ * `{ ok: false, error }` - never throws, so the UI can show the message.
+ */
+export function evalExpression(src, opts = {}) {
+  const angleDeg = opts.angle !== 'rad';
+  try {
+    const text = String(src == null ? '' : src).trim();
+    if (!text) return { ok: false, error: 'Empty' };
+    const tokens = withImplicitMultiply(tokenizeCalc(text));
+    if (!tokens.length) return { ok: false, error: 'Empty' };
+    const value = parseCalcTokens(tokens, angleDeg);
+    if (!Number.isFinite(value)) return { ok: false, error: 'Undefined result' };
+    return { ok: true, value };
+  } catch (e) {
+    return { ok: false, error: e instanceof CalcError ? e.message : 'Invalid expression' };
+  }
+}
+
+/** Shared display formatting for the scientific and statistics modes. */
+export function formatCalcNumber(v) {
+  if (!Number.isFinite(v)) return 'Error';
+  if (v !== 0 && (Math.abs(v) >= 1e12 || Math.abs(v) < 1e-9)) return v.toExponential(6);
+  return String(Math.round(v * 1e10) / 1e10);
+}
+
+/* ---------------- statistics ---------------- */
+
+/** Linear-interpolated quantile (same method as Excel PERCENTILE.INC). */
+function quantile(sorted, p) {
+  if (!sorted.length) return NaN;
+  if (sorted.length === 1) return sorted[0];
+  const pos = (sorted.length - 1) * p;
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (pos - lo) * (sorted[hi] - sorted[lo]);
+}
+
+/**
+ * Parse free-form stats input. One number per token (commas, spaces, tabs,
+ * semicolons) or new-line rows. When every row has exactly two numbers the
+ * rows are treated as (x, y) pairs for correlation and regression.
+ */
+export function parseStatsInput(text) {
+  const lines = String(text == null ? '' : text)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const numbers = [];
+  const pairs = [];
+  const rejected = [];
+  let pairMode = lines.length > 0;
+  for (const line of lines) {
+    const parts = line.split(/[\s,;]+/).filter(Boolean);
+    const row = [];
+    for (const part of parts) {
+      const v = Number(part);
+      if (Number.isFinite(v)) row.push(v);
+      else rejected.push(part);
+    }
+    if (row.length !== 2) pairMode = false;
+    else pairs.push(row);
+    numbers.push(...row);
+  }
+  return {
+    numbers,
+    pairs: pairMode && pairs.length >= 2 ? pairs : null,
+    rejected,
+  };
+}
+
+/** One-variable summary: centre, spread, quartiles and modes. */
+export function statsSummary(values) {
+  const xs = (values || []).filter((v) => Number.isFinite(v)).map(Number).sort((a, b) => a - b);
+  const n = xs.length;
+  if (!n) return null;
+  const sum = xs.reduce((a, b) => a + b, 0);
+  const mean = sum / n;
+  const min = xs[0];
+  const max = xs[n - 1];
+  const median = quantile(xs, 0.5);
+  const q1 = quantile(xs, 0.25);
+  const q3 = quantile(xs, 0.75);
+  const sumSquares = xs.reduce((a, b) => a + b * b, 0);
+  const variance = xs.reduce((a, b) => a + (b - mean) ** 2, 0) / n;
+  const sampleVariance = n > 1
+    ? xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1)
+    : null;
+  const counts = new Map();
+  for (const x of xs) counts.set(x, (counts.get(x) || 0) + 1);
+  const top = Math.max(...counts.values());
+  const modes = top > 1 ? [...counts.entries()].filter(([, c]) => c === top).map(([x]) => x) : [];
+  return {
+    n, sum, mean, min, max,
+    range: max - min,
+    median, q1, q3, iqr: q3 - q1,
+    variance, sd: Math.sqrt(variance),
+    sampleVariance,
+    sampleSd: sampleVariance == null ? null : Math.sqrt(sampleVariance),
+    sumSquares,
+    modes,
+  };
+}
+
+/** Least-squares line, Pearson r and rÂ² for (x, y) pairs. */
+export function linearRegression(pairs) {
+  const pts = (pairs || []).filter((p) => Array.isArray(p)
+    && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+    .map((p) => [Number(p[0]), Number(p[1])]);
+  const n = pts.length;
+  if (n < 2) return null;
+  const xMean = pts.reduce((a, p) => a + p[0], 0) / n;
+  const yMean = pts.reduce((a, p) => a + p[1], 0) / n;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const [x, y] of pts) {
+    sxx += (x - xMean) ** 2;
+    syy += (y - yMean) ** 2;
+    sxy += (x - xMean) * (y - yMean);
+  }
+  if (sxx === 0) return null;
+  const slope = sxy / sxx;
+  const intercept = yMean - slope * xMean;
+  const r = syy === 0 ? 0 : sxy / Math.sqrt(sxx * syy);
+  return { n, slope, intercept, r, r2: r * r, xMean, yMean };
 }
 
 /* ---------------- currency (ECB rates, with free fallbacks) ---------------- */

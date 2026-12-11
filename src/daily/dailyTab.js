@@ -5,11 +5,12 @@
  * so nothing ticks (or beeps) in the background after you leave.
  */
 import {
-  formatHMS, monthGrid, MONTHS,
+  formatHMS, monthGrid, MONTHS, dateFacts, clampDateYear,
   zoneClock, localZone, zoneMeta, zoneOffset, validTimeZone,
   searchZones, nearestZone, listZones, mapPoint, lonLatFromMap, nightPath,
   clampMapView, zoomMapView, panMapView,
-  lookupCity, getWeather, createCalc,
+  lookupCity, getWeather, createCalc, evalExpression, formatCalcNumber,
+  parseStatsInput, statsSummary, linearRegression,
   CURRENCIES, getRatesCached, convertMoney, rateSourceLabel,
 } from './daily.js';
 import { WORLD_MAP } from './worldMap.js';
@@ -33,6 +34,10 @@ let watchTimer = null;
 let timerTimer = null;
 let calcKeys = null;
 let clockCleanup = null;
+let calcMode = 'basic';
+let sciAngle = 'deg';
+let sciAns = null;
+let sciHistory = [];
 
 function stopClocks() {
   for (const t of [clockTimer, watchTimer, timerTimer]) {
@@ -676,6 +681,356 @@ function renderClock(el) {
   clockTimer = setInterval(tick, 1000);
 }
 
+/* ---------------- calculator (basic / scientific / statistics) ---------------- */
+
+function renderCalc(el) {
+  if (calcKeys) {
+    document.removeEventListener('keydown', calcKeys);
+    calcKeys = null;
+  }
+  const MODES = [['basic', 'Basic'], ['sci', 'Scientific'], ['stats', 'Statistics']];
+  el.innerHTML = `
+    <div class="dy-seg" role="tablist" aria-label="Calculator mode">
+      ${MODES.map(([id, label]) => `<button type="button" role="tab" class="dy-seg-btn" data-calc-mode="${id}" aria-selected="${calcMode === id}">${label}</button>`).join('')}
+    </div>
+    <div id="dy-calc-pane"></div>`;
+  const pane = $('dy-calc-pane');
+  const drawPane = () => {
+    if (calcKeys) {
+      document.removeEventListener('keydown', calcKeys);
+      calcKeys = null;
+    }
+    pane.innerHTML = '';
+    if (calcMode === 'sci') renderSciCalc(pane);
+    else if (calcMode === 'stats') renderStatsCalc(pane);
+    else renderBasicCalc(pane);
+  };
+  el.querySelectorAll('[data-calc-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (calcMode === b.dataset.calcMode) return;
+      calcMode = b.dataset.calcMode;
+      el.querySelectorAll('[data-calc-mode]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+      drawPane();
+    });
+  });
+  drawPane();
+}
+
+function renderBasicCalc(pane) {
+  const calc = createCalc();
+  const KEYS = [
+    ['C', 'clear', 'btn-secondary'], ['⌫', 'back', 'btn-secondary'], ['%', 'percent', 'btn-secondary'], ['÷', '/', 'btn-secondary'],
+    ['7', '7', 'btn-secondary'], ['8', '8', 'btn-secondary'], ['9', '9', 'btn-secondary'], ['×', '*', 'btn-secondary'],
+    ['4', '4', 'btn-secondary'], ['5', '5', 'btn-secondary'], ['6', '6', 'btn-secondary'], ['−', '-', 'btn-secondary'],
+    ['1', '1', 'btn-secondary'], ['2', '2', 'btn-secondary'], ['3', '3', 'btn-secondary'], ['+', '+', 'btn-secondary'],
+    ['±', 'negate', 'btn-secondary'], ['0', '0', 'btn-secondary'], ['.', 'dot', 'btn-secondary'], ['=', 'equals', 'btn-primary'],
+  ];
+  pane.innerHTML = `
+    <div id="dy-cc-out" class="tt-calc-out">0</div>
+    <div class="tt-calc">
+      ${KEYS.map(([label, act, cls]) => `<button type="button" class="${cls}" data-cc="${act}">${label}</button>`).join('')}
+    </div>
+    <p class="editor-hint">Your physical keyboard works too (0-9 + − × ÷ . %). Immediate execution, like a pocket calculator.</p>`;
+  const show = () => { $('dy-cc-out').textContent = calc.display(); };
+  const press = (act) => {
+    if (/^[0-9]$/.test(act)) calc.digit(act);
+    else if (act === 'dot') calc.dot();
+    else if (['+', '-', '*', '/'].includes(act)) calc.setOp(act);
+    else if (act === 'equals') calc.equals();
+    else if (act === 'clear') calc.clear();
+    else if (act === 'back') calc.back();
+    else if (act === 'negate') calc.negate();
+    else if (act === 'percent') calc.percent();
+    show();
+  };
+  pane.querySelectorAll('[data-cc]').forEach((b) => b.addEventListener('click', () => press(b.dataset.cc)));
+  const onKey = (e) => {
+    if (activeTool !== 'calc' || document.getElementById('tab-content-daily').classList.contains('hidden')) return;
+    const tgt = e.target;
+    if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
+    const map = { '+': '+', '-': '-', '*': '*', '/': '/', '.': 'dot', ',': 'dot', Enter: 'equals', '=': 'equals', Backspace: 'back', '%': 'percent' };
+    if (/^[0-9]$/.test(e.key)) { press(e.key); e.preventDefault(); }
+    else if (e.key in map) { press(map[e.key]); e.preventDefault(); }
+    else if (e.key === 'Delete' || e.key.toLowerCase() === 'c') { press('clear'); }
+  };
+  document.addEventListener('keydown', onKey);
+  calcKeys = onKey;
+  show();
+}
+
+const SCI_KEYS = [
+  ['sin(', 'sin('], ['cos(', 'cos('], ['tan(', 'tan('], ['C', 'clear'],
+  ['ln(', 'ln('], ['log(', 'log('], ['√(', 'sqrt('], ['⌫', 'back'],
+  ['(', '('], [')', ')'], ['^', '^'], ['÷', '/'],
+  ['7', '7'], ['8', '8'], ['9', '9'], ['×', '*'],
+  ['4', '4'], ['5', '5'], ['6', '6'], ['−', '-'],
+  ['1', '1'], ['2', '2'], ['3', '3'], ['+', '+'],
+  ['0', '0'], ['.', '.'], ['±', 'negate'], ['=', 'equals'],
+];
+
+function renderSciCalc(pane) {
+  pane.innerHTML = `
+    <div class="dy-sci-display">
+      <input id="dy-sci-expr" class="dy-sci-expr" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Expression" placeholder="0" />
+      <div id="dy-sci-out" class="dy-sci-out" aria-live="polite">0</div>
+    </div>
+    <div class="dy-sci-chips">
+      <button type="button" class="dy-chip" data-sci="π">π</button>
+      <button type="button" class="dy-chip" data-sci="e">e</button>
+      <button type="button" class="dy-chip" data-sci="!">x!</button>
+      <button type="button" class="dy-chip" data-sci="^2">x²</button>
+      <button type="button" class="dy-chip" data-sci="inv">1/x</button>
+      <button type="button" class="dy-chip" data-sci="%">%</button>
+      <button type="button" class="dy-chip" data-sci="ans">Ans</button>
+      <button type="button" class="dy-chip" id="dy-sci-angle" aria-pressed="${sciAngle === 'deg'}" title="Toggle degrees / radians">${sciAngle === 'deg' ? 'DEG' : 'RAD'}</button>
+    </div>
+    <div class="tt-calc dy-sci-pad">
+      ${SCI_KEYS.map(([label, token]) => `<button type="button" class="${token === 'equals' ? 'btn-primary' : 'btn-secondary'}" data-sci="${escapeHtml(token)}">${label}</button>`).join('')}
+    </div>
+    <div id="dy-sci-hist" class="dy-sci-hist"></div>
+    <p class="editor-hint">Type or tap a full expression: brackets, ^ powers, ! factorial, sin/cos/tan (degrees by default), ln/log, √, π and e. Enter evaluates, Escape clears.</p>`;
+
+  const input = $('dy-sci-expr');
+  const out = $('dy-sci-out');
+  const histEl = $('dy-sci-hist');
+  const pad = pane.querySelector('.dy-sci-pad');
+  const angleBtn = $('dy-sci-angle');
+
+  const update = () => {
+    const expr = input.value;
+    if (!expr.trim()) {
+      out.textContent = '0';
+      out.classList.remove('err');
+      return;
+    }
+    const r = evalExpression(expr, { angle: sciAngle });
+    out.textContent = r.ok ? `= ${formatCalcNumber(r.value)}` : r.error;
+    out.classList.toggle('err', !r.ok);
+  };
+
+  const insert = (text) => {
+    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    input.setRangeText(text, start, end, 'end');
+    input.focus();
+    update();
+  };
+
+  const backspace = () => {
+    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    if (start !== end) input.setRangeText('', start, end, 'end');
+    else if (start > 0) input.setRangeText('', start - 1, start, 'end');
+    input.focus();
+    update();
+  };
+
+  const invert = () => {
+    const start = input.selectionStart == null ? 0 : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    if (start !== end) {
+      input.setRangeText(`1/(${input.value.slice(start, end)})`, start, end, 'end');
+    } else if (input.value.trim()) {
+      input.value = `1/(${input.value.trim()})`;
+      input.setSelectionRange(input.value.length, input.value.length);
+    } else {
+      input.value = '1/(';
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+    input.focus();
+    update();
+  };
+
+  const negate = () => {
+    const start = input.selectionStart == null ? 0 : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    if (start !== end) {
+      input.setRangeText(`-(${input.value.slice(start, end)})`, start, end, 'end');
+    } else {
+      const v = input.value;
+      input.value = v.trim().startsWith('-') ? v.replace('-', '') : `-${v}`;
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+    input.focus();
+    update();
+  };
+
+  const renderHistory = () => {
+    if (!sciHistory.length) {
+      histEl.innerHTML = '';
+      return;
+    }
+    histEl.innerHTML = `<span class="dy-sci-hist-label">Recent</span>${sciHistory.map((h, i) =>
+      `<button type="button" class="dy-sci-hist-item" data-hist="${i}" title="Use this expression again">${escapeHtml(h.expr)} = ${escapeHtml(h.value)}</button>`).join('')}`;
+  };
+
+  const equals = () => {
+    const expr = input.value.trim();
+    if (!expr) return;
+    const r = evalExpression(expr, { angle: sciAngle });
+    if (!r.ok) {
+      out.textContent = r.error;
+      out.classList.add('err');
+      return;
+    }
+    const value = formatCalcNumber(r.value);
+    sciAns = value;
+    sciHistory = [{ expr, value }, ...sciHistory].slice(0, 5);
+    renderHistory();
+    input.value = value;
+    input.setSelectionRange(value.length, value.length);
+    update();
+  };
+
+  const onSci = (token) => {
+    if (token === 'clear') { input.value = ''; input.focus(); update(); return; }
+    if (token === 'back') { backspace(); return; }
+    if (token === 'equals') { equals(); return; }
+    if (token === 'negate') { negate(); return; }
+    if (token === 'inv') { invert(); return; }
+    if (token === 'ans') {
+      if (sciAns == null) { toast('Nothing to reuse yet - press = first.'); input.focus(); return; }
+      insert(sciAns);
+      return;
+    }
+    insert(token);
+  };
+
+  pad.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sci]');
+    if (b) onSci(b.dataset.sci);
+  });
+  const chips = pane.querySelector('.dy-sci-chips');
+  chips.querySelectorAll('[data-sci]').forEach((b) => {
+    b.addEventListener('click', () => onSci(b.dataset.sci));
+  });
+  // Keep the caret in the expression when a keypad button is pressed.
+  const keepFocus = (e) => {
+    if (e.target.closest('[data-sci]')) e.preventDefault();
+  };
+  pad.addEventListener('mousedown', keepFocus);
+  chips.addEventListener('mousedown', keepFocus);
+  angleBtn.addEventListener('click', () => {
+    sciAngle = sciAngle === 'deg' ? 'rad' : 'deg';
+    angleBtn.textContent = sciAngle === 'deg' ? 'DEG' : 'RAD';
+    angleBtn.setAttribute('aria-pressed', String(sciAngle === 'deg'));
+    update();
+  });
+  histEl.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hist]');
+    if (!b) return;
+    const h = sciHistory[Number(b.dataset.hist)];
+    if (!h) return;
+    input.value = h.expr;
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.focus();
+    update();
+  });
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); equals(); }
+    else if (e.key === 'Escape') { e.preventDefault(); input.value = ''; update(); }
+  });
+
+  renderHistory();
+  update();
+}
+
+const STAT_TILES = [
+  ['n', (s) => String(s.n)],
+  ['Sum', (s) => fmtStat(s.sum)],
+  ['Mean', (s) => fmtStat(s.mean)],
+  ['Median', (s) => fmtStat(s.median)],
+  ['Mode', (s) => (s.modes.length ? s.modes.map(fmtStat).join(', ') : 'none')],
+  ['Min', (s) => fmtStat(s.min)],
+  ['Max', (s) => fmtStat(s.max)],
+  ['Range', (s) => fmtStat(s.range)],
+  ['Q1', (s) => fmtStat(s.q1)],
+  ['Q3', (s) => fmtStat(s.q3)],
+  ['IQR', (s) => fmtStat(s.iqr)],
+  ['σ² (pop)', (s) => fmtStat(s.variance)],
+  ['σ (pop)', (s) => fmtStat(s.sd)],
+  ['s² (sample)', (s) => fmtStat(s.sampleVariance)],
+  ['s (sample)', (s) => fmtStat(s.sampleSd)],
+];
+
+function fmtStat(v) {
+  if (v == null || !Number.isFinite(v)) return '-';
+  return formatCalcNumber(Number(v.toPrecision(6)));
+}
+
+function statTilesHTML(summary) {
+  return `<div class="dy-stat-grid">${STAT_TILES.map(([label, get]) =>
+    `<div class="dy-stat"><span>${label}</span><strong>${escapeHtml(get(summary))}</strong></div>`).join('')}</div>`;
+}
+
+function renderStatsCalc(pane) {
+  pane.innerHTML = `
+    <label class="control-label" for="dy-stats-in">Values</label>
+    <textarea id="dy-stats-in" class="form-input dy-stats-in" rows="4" placeholder="12, 15, 9, 22, 30&#10;One (x, y) pair per line also gives correlation"></textarea>
+    <div class="editor-actions">
+      <button type="button" class="btn-secondary btn-mini" id="dy-stats-example-values">Example values</button>
+      <button type="button" class="btn-secondary btn-mini" id="dy-stats-example-pairs">Example pairs</button>
+      <button type="button" class="btn-secondary btn-mini" id="dy-stats-clear">Clear</button>
+    </div>
+    <div id="dy-stats-out" class="dy-stats-out"></div>
+    <p class="editor-hint">Separate numbers with commas, spaces or new lines. If every line holds exactly two numbers they are read as (x, y) pairs and you also get Pearson r and the least-squares line. Nothing is uploaded.</p>`;
+  const input = $('dy-stats-in');
+  const out = $('dy-stats-out');
+  const EXAMPLE_VALUES = '12, 15, 9, 22, 30, 18, 25, 27, 14, 19';
+  const EXAMPLE_PAIRS = '1 2.1\n2 4.3\n3 6.2\n4 7.9\n5 10.4\n6 12.1';
+
+  const draw = () => {
+    const parsed = parseStatsInput(input.value);
+    const rejected = parsed.rejected.length
+      ? `<p class="editor-hint">Ignored: ${escapeHtml(parsed.rejected.slice(0, 6).join(', '))}</p>`
+      : '';
+    if (!parsed.numbers.length) {
+      out.innerHTML = '<p class="editor-hint">Type a few numbers, or load an example.</p>';
+      return;
+    }
+    if (parsed.pairs) {
+      const reg = linearRegression(parsed.pairs);
+      const xs = statsSummary(parsed.pairs.map((p) => p[0]));
+      const ys = statsSummary(parsed.pairs.map((p) => p[1]));
+      const card = reg
+        ? `<div class="dy-stat-card">
+            <div class="dy-stat-line">y = ${fmtStat(reg.slope)}x ${reg.intercept < 0 ? '-' : '+'} ${fmtStat(Math.abs(reg.intercept))}</div>
+            <div class="dy-stat-card-row"><span>r</span><strong>${fmtStat(reg.r)}</strong></div>
+            <div class="dy-stat-card-row"><span>r²</span><strong>${fmtStat(reg.r2)}</strong></div>
+            <div class="dy-stat-card-row"><span>Pairs</span><strong>${reg.n}</strong></div>
+          </div>`
+        : '<p class="editor-hint">Every x value is the same, so there is no unique line.</p>';
+      out.innerHTML = `
+        ${card}
+        <div class="dy-stat-cols">
+          <div><h4 class="dy-stat-title">X values</h4>${statTilesHTML(xs)}</div>
+          <div><h4 class="dy-stat-title">Y values</h4>${statTilesHTML(ys)}</div>
+        </div>
+        ${rejected}`;
+      return;
+    }
+    out.innerHTML = `${statTilesHTML(statsSummary(parsed.numbers))}${rejected}`;
+  };
+
+  input.addEventListener('input', draw);
+  $('dy-stats-example-values').addEventListener('click', () => {
+    input.value = EXAMPLE_VALUES;
+    draw();
+  });
+  $('dy-stats-example-pairs').addEventListener('click', () => {
+    input.value = EXAMPLE_PAIRS;
+    draw();
+  });
+  $('dy-stats-clear').addEventListener('click', () => {
+    input.value = '';
+    draw();
+    input.focus();
+  });
+  draw();
+}
+
+
 function renderDailyPanel() {
   stopClocks();
   const el = $('daily-panel');
@@ -796,32 +1151,137 @@ function renderDailyPanel() {
 
   if (t === 'calendar') {
     const now = new Date();
-    let y = now.getFullYear(), m = now.getMonth();
+    let y = now.getFullYear();
+    let m = now.getMonth();
+    let sel = { y, m, d: now.getDate() };
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const isoDate = (year, month, day) => `${String(year).padStart(4, '0')}-${pad2(month + 1)}-${pad2(day)}`;
     el.innerHTML = `
-      <div class="audio-head-row">
-        <button type="button" class="btn-secondary btn-mini" id="dy-cal-prev">←</button>
-        <h3 class="controls-title" id="dy-cal-title"></h3>
-        <button type="button" class="btn-secondary btn-mini" id="dy-cal-next">→</button>
+      <div class="dy-cal-head">
+        <button type="button" class="btn-secondary btn-mini dy-cal-arrow" id="dy-cal-py" title="Previous year" aria-label="Previous year">«</button>
+        <button type="button" class="btn-secondary btn-mini dy-cal-arrow" id="dy-cal-prev" title="Previous month" aria-label="Previous month">‹</button>
+        <div class="dy-cal-title">
+          <select id="dy-cal-month" class="form-select dy-cal-month" aria-label="Month">
+            ${MONTHS.map((name, i) => `<option value="${i}">${name}</option>`).join('')}
+          </select>
+          <input id="dy-cal-year" class="form-input dy-cal-year" type="number" inputmode="numeric" min="100" max="9999" step="1" aria-label="Year" />
+        </div>
+        <button type="button" class="btn-secondary btn-mini dy-cal-arrow" id="dy-cal-next" title="Next month" aria-label="Next month">›</button>
+        <button type="button" class="btn-secondary btn-mini dy-cal-arrow" id="dy-cal-ny" title="Next year" aria-label="Next year">»</button>
+      </div>
+      <div class="dy-cal-jump">
+        <input type="date" id="dy-cal-date" class="form-input" aria-label="Jump to date" min="0100-01-01" max="9999-12-31" />
+        <button type="button" class="btn-secondary btn-mini" id="dy-cal-today">Today</button>
       </div>
       <div id="dy-cal-grid" class="tt-cal"></div>
-      <div class="editor-actions" style="justify-content:center">
-        <button type="button" class="btn-secondary btn-mini" id="dy-cal-today">Today</button>
-      </div>`;
-    const draw = () => {
+      <p class="dy-cal-facts" id="dy-cal-facts" aria-live="polite"></p>
+      <p class="editor-hint">Jump by month with ‹ ›, by year with « », or type any year. Week numbers follow ISO 8601 (weeks start Monday).</p>`;
+    const gridEl = $('dy-cal-grid');
+    const titleMonth = $('dy-cal-month');
+    const titleYear = $('dy-cal-year');
+    const dateInput = $('dy-cal-date');
+    const factsEl = $('dy-cal-facts');
+
+    const clampMonth = () => {
+      while (m < 0) { m += 12; y--; }
+      while (m > 11) { m -= 12; y++; }
+      y = clampDateYear(y);
+    };
+
+    const showFacts = () => {
+      if (!sel) {
+        factsEl.textContent = 'Pick any day to see its weekday, ISO week and day of the year.';
+        return;
+      }
+      const f = dateFacts(sel.y, sel.m, sel.d);
+      const rel = f.dayDiff === 0 ? 'today'
+        : f.dayDiff === 1 ? 'tomorrow'
+          : f.dayDiff === -1 ? 'yesterday'
+            : f.dayDiff > 0 ? `in ${f.dayDiff} days` : `${-f.dayDiff} days ago`;
+      factsEl.textContent = [
+        `${f.weekday}, ${f.day} ${MONTHS[f.month]} ${f.year}`,
+        `ISO week ${f.isoWeek} of ${f.isoWeekYear}`,
+        `day ${f.dayOfYear} of ${f.daysInYear}`,
+        rel,
+        f.leap ? 'leap year' : '',
+      ].filter(Boolean).join(' · ');
+    };
+
+    const draw = (opts = {}) => {
+      clampMonth();
+      titleMonth.value = String(m);
+      if (opts.force || document.activeElement !== titleYear) titleYear.value = String(y);
+      if (!opts.keepDate) {
+        const dayForInput = sel && sel.y === y && sel.m === m ? sel.d : 1;
+        dateInput.value = isoDate(y, m, dayForInput);
+      }
       const g = monthGrid(y, m);
-      $('dy-cal-title').textContent = `${MONTHS[m]} ${y}`;
       const today = new Date();
-      const isThis = today.getFullYear() === y && today.getMonth() === m ? today.getDate() : -1;
-      $('dy-cal-grid').innerHTML =
+      const todayDay = today.getFullYear() === y && today.getMonth() === m ? today.getDate() : -1;
+      const selDay = sel && sel.y === y && sel.m === m ? sel.d : -1;
+      gridEl.innerHTML =
         ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d) => `<span class="tt-cal-h">${d}</span>`).join('') +
         g.weeks.flat().map((d) => d == null
           ? '<span></span>'
-          : `<span class="tt-cal-d${d === isThis ? ' today' : ''}">${d}</span>`).join('');
+          : `<button type="button" class="tt-cal-d${d === todayDay ? ' today' : ''}${d === selDay ? ' sel' : ''}" data-day="${d}"${d === todayDay ? ' aria-current="date"' : ''} aria-label="${MONTHS[m]} ${d}, ${y}">${d}</button>`).join('');
+      showFacts();
     };
-    $('dy-cal-prev').addEventListener('click', () => { m--; if (m < 0) { m = 11; y--; } draw(); });
-    $('dy-cal-next').addEventListener('click', () => { m++; if (m > 11) { m = 0; y++; } draw(); });
-    $('dy-cal-today').addEventListener('click', () => { const n = new Date(); y = n.getFullYear(); m = n.getMonth(); draw(); });
-    draw();
+
+    const goMonth = (step) => {
+      m += step;
+      draw();
+    };
+    const goYear = (step) => {
+      y = clampDateYear(y + step);
+      draw({ force: true });
+    };
+    const pickDate = (year, month, day) => {
+      y = clampDateYear(year);
+      m = Math.min(11, Math.max(0, month));
+      sel = { y, m, d: day };
+      dateInput.value = isoDate(y, m, day);
+      draw({ force: true, keepDate: true });
+    };
+
+    gridEl.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-day]');
+      if (!b) return;
+      const d = Number(b.dataset.day);
+      sel = { y, m, d };
+      dateInput.value = isoDate(y, m, d);
+      draw({ keepDate: true });
+    });
+    titleMonth.addEventListener('change', () => {
+      m = Number(titleMonth.value) || 0;
+      draw();
+    });
+    const commitYear = () => {
+      y = clampDateYear(titleYear.value);
+      draw({ force: true });
+    };
+    titleYear.addEventListener('change', commitYear);
+    titleYear.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitYear();
+        titleYear.blur();
+      }
+    });
+    $('dy-cal-prev').addEventListener('click', () => goMonth(-1));
+    $('dy-cal-next').addEventListener('click', () => goMonth(1));
+    $('dy-cal-py').addEventListener('click', () => goYear(-1));
+    $('dy-cal-ny').addEventListener('click', () => goYear(1));
+    dateInput.addEventListener('change', () => {
+      const parts = dateInput.value.split('-').map(Number);
+      if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return;
+      pickDate(parts[0], parts[1] - 1, parts[2]);
+    });
+    $('dy-cal-today').addEventListener('click', () => {
+      const n = new Date();
+      pickDate(n.getFullYear(), n.getMonth(), n.getDate());
+    });
+
+    draw({ force: true });
     return;
   }
 
@@ -853,47 +1313,7 @@ function renderDailyPanel() {
   }
 
   if (t === 'calc') {
-    const calc = createCalc();
-    const KEYS = [
-      ['C', 'clear', 'btn-secondary'], ['⌫', 'back', 'btn-secondary'], ['%', 'percent', 'btn-secondary'], ['÷', '/', 'btn-secondary'],
-      ['7', '7', 'btn-secondary'], ['8', '8', 'btn-secondary'], ['9', '9', 'btn-secondary'], ['×', '*', 'btn-secondary'],
-      ['4', '4', 'btn-secondary'], ['5', '5', 'btn-secondary'], ['6', '6', 'btn-secondary'], ['−', '-', 'btn-secondary'],
-      ['1', '1', 'btn-secondary'], ['2', '2', 'btn-secondary'], ['3', '3', 'btn-secondary'], ['+', '+', 'btn-secondary'],
-      ['±', 'negate', 'btn-secondary'], ['0', '0', 'btn-secondary'], ['.', 'dot', 'btn-secondary'], ['=', 'equals', 'btn-primary'],
-    ];
-    el.innerHTML = `
-      <div id="dy-cc-out" class="tt-calc-out">0</div>
-      <div class="tt-calc">
-        ${KEYS.map(([label, act, cls]) => `<button type="button" class="${cls}" data-cc="${act}">${label}</button>`).join('')}
-      </div>
-      <p class="editor-hint">Your physical keyboard works too (0-9 + − × ÷ . %). Immediate execution, like a pocket calculator.</p>`;
-    const show = () => { $('dy-cc-out').textContent = calc.display(); };
-    const press = (act) => {
-      if (/^[0-9]$/.test(act)) calc.digit(act);
-      else if (act === 'dot') calc.dot();
-      else if (['+', '-', '*', '/'].includes(act)) calc.setOp(act);
-      else if (act === 'equals') calc.equals();
-      else if (act === 'clear') calc.clear();
-      else if (act === 'back') calc.back();
-      else if (act === 'negate') calc.negate();
-      else if (act === 'percent') calc.percent();
-      show();
-    };
-    el.querySelectorAll('[data-cc]').forEach((b) => b.addEventListener('click', () => press(b.dataset.cc)));
-    const onKey = (e) => {
-      if (activeTool !== 'calc' || document.getElementById('tab-content-daily').classList.contains('hidden')) return;
-      const tgt = e.target;
-      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
-      const map = { '+': '+', '-': '-', '*': '*', '/': '/', '.': 'dot', ',': 'dot', Enter: 'equals', '=': 'equals', Backspace: 'back', '%': 'percent' };
-      if (/^[0-9]$/.test(e.key)) { press(e.key); e.preventDefault(); }
-      else if (e.key in map) { press(map[e.key]); e.preventDefault(); }
-      else if (e.key === 'Delete' || e.key.toLowerCase() === 'c') { press('clear'); }
-    };
-    document.addEventListener('keydown', onKey);
-    // renderDailyPanel re-renders on every visit; drop the stale listener first.
-    if (calcKeys) document.removeEventListener('keydown', calcKeys);
-    calcKeys = onKey;
-    show();
+    renderCalc(el);
     return;
   }
 

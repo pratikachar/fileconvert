@@ -6,11 +6,13 @@
 
 import {
   formatHMS, monthGrid, MONTHS, worldClock, WORLD_CITIES, CLOCK_CITIES,
+  dateFacts, isoWeek, clampDateYear, WEEKDAYS,
   validTimeZone, localZone, prettyZone, canonicalZone, zoneMeta,
   listZones, formatOffset, zoneOffset, zoneClock, searchZones,
   distanceKm, nearestZone, mapPoint, lonLatFromMap, subsolarPoint, nightPath,
   clampMapView, zoomMapView, panMapView,
   wmoText, geoUrl, forecastUrl, createCalc,
+  evalExpression, formatCalcNumber, parseStatsInput, statsSummary, linearRegression,
   CURRENCIES, ratesUrl, getRatesCached, convertMoney,
   RATE_SOURCES, normalizeRates, rateSourceLabel,
 } from '../src/daily/daily.js';
@@ -220,6 +222,120 @@ function check(name, cond, extra = '') {
   check('geo url: encodes city', g.includes('name=New%20York') && g.includes('geocoding-api.open-meteo.com'));
   const f = forecastUrl(51.5, -0.12);
   check('forecast url: coords + fields', f.includes('latitude=51.5') && f.includes('weather_code') && f.includes('api.open-meteo.com'));
+}
+
+{
+  // Calendar facts: any year/month/day gets a weekday, ISO week and year offset.
+  const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
+
+  const xmas = dateFacts(2026, 11, 25, new Date(2026, 11, 10));
+  check('calendar facts: christmas 2026 is a Friday', xmas.weekday === 'Friday');
+  check('calendar facts: christmas day of year', xmas.dayOfYear === 359 && xmas.daysInYear === 365, `${xmas.dayOfYear}/${xmas.daysInYear}`);
+  check('calendar facts: christmas ISO week', xmas.isoWeek === 52 && xmas.isoWeekYear === 2026, `${xmas.isoWeek}/${xmas.isoWeekYear}`);
+  check('calendar facts: days from today', xmas.dayDiff === 15, String(xmas.dayDiff));
+
+  const neg = dateFacts(2026, 11, 1, new Date(2026, 11, 10));
+  check('calendar facts: past date is negative', neg.dayDiff === -9, String(neg.dayDiff));
+
+  const leap = dateFacts(2024, 1, 29);
+  check('calendar facts: 2024 leap february', leap.daysInMonth === 29 && leap.leap === true && leap.dayOfYear === 60, JSON.stringify(leap));
+  const century = dateFacts(1900, 1, 28);
+  check('calendar facts: 1900 is not a leap year', century.daysInMonth === 28 && century.leap === false);
+  const y2k = dateFacts(2000, 1, 29);
+  check('calendar facts: 2000 is a leap year', y2k.daysInMonth === 29 && y2k.leap === true);
+  check('calendar facts: day clamps to month length', dateFacts(2024, 1, 31).day === 29);
+
+  check('iso: 2027 jan 1 belongs to week 53 of 2026', isoWeek(2027, 0, 1).week === 53 && isoWeek(2027, 0, 1).year === 2026);
+  check('iso: 2021 jan 1 belongs to week 53 of 2020', isoWeek(2021, 0, 1).week === 53 && isoWeek(2021, 0, 1).year === 2020);
+  check('iso: 2019 dec 30 starts week 1 of 2020', isoWeek(2019, 11, 30).week === 1 && isoWeek(2019, 11, 30).year === 2020);
+  check('iso: 2026 jan 1 is week 1', isoWeek(2026, 0, 1).week === 1 && isoWeek(2026, 0, 1).year === 2026);
+
+  check('calendar: weekday table starts Sunday', WEEKDAYS.length === 7 && WEEKDAYS[0] === 'Sunday' && WEEKDAYS[6] === 'Saturday');
+  check('calendar: year clamped low', clampDateYear(0) === 100 && clampDateYear(-50) === 100);
+  check('calendar: year clamped high', clampDateYear(12000) === 9999);
+  check('calendar: bad year falls back to this year', clampDateYear('abc') === new Date().getFullYear());
+}
+
+{
+  // Scientific calculator: expression parser, functions, errors.
+  const val = (src, opts) => {
+    const r = evalExpression(src, opts);
+    return r.ok ? r.value : NaN;
+  };
+  const err = (src, opts) => {
+    const r = evalExpression(src, opts);
+    return r.ok ? '' : r.error;
+  };
+  const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
+
+  check('sci: precedence', val('2+3*4') === 14);
+  check('sci: brackets', val('(2+3)*4') === 20);
+  check('sci: unary minus before power', val('-2^2') === -4);
+  check('sci: power is right associative', val('2^3^2') === 512);
+  check('sci: negative exponent', val('2^-2') === 0.25);
+  check('sci: factorial', val('5!') === 120 && val('0!') === 1);
+  check('sci: percent postfix', val('50%') === 0.5 && val('200*10%') === 20);
+  check('sci: constants', near(val('pi'), Math.PI) && near(val('e'), Math.E) && near(val('tau'), Math.PI * 2));
+  check('sci: implicit multiplication', near(val('2pi'), Math.PI * 2) && val('3(4+5)') === 27 && val('(1+2)(3+4)') === 21);
+  check('sci: implicit function multiplication', near(val('2sin(30)'), 1));
+  check('sci: degrees by default', near(val('sin(30)'), 0.5) && near(val('cos(60)'), 0.5) && near(val('tan(45)'), 1));
+  check('sci: radians opt-in', near(val('sin(pi/2)', { angle: 'rad' }), 1));
+  check('sci: inverse trig returns degrees', near(val('asin(0.5)'), 30) && near(val('atan2(1,1)'), 45));
+  check('sci: roots and logs', val('sqrt(81)') === 9 && near(val('log(1000)'), 3) && near(val('ln(e)'), 1) && near(val('log2(8)'), 3));
+  check('sci: cbrt and abs', val('cbrt(27)') === 3 && val('abs(-7)') === 7);
+  check('sci: rounding helpers', val('round(2.6)') === 3 && val('floor(2.6)') === 2 && val('ceil(2.1)') === 3);
+  check('sci: min max mod', val('max(3,8,2)') === 8 && val('min(3,8,2)') === 2 && val('mod(17,5)') === 2);
+  check('sci: exponential notation', val('2e3') === 2000 && val('1.5e-2') === 0.015);
+  check('sci: unicode operators', val('2×3') === 6 && val('6÷2') === 3 && val('5−2') === 3);
+  check('sci: divide by zero is an error', /Divide by zero/.test(err('1/0')));
+  check('sci: sqrt of negative is an error', /negative/.test(err('sqrt(-1)')));
+  check('sci: log domain is an error', /positive/.test(err('ln(0)')) && /positive/.test(err('log(-2)')));
+  check('sci: unknown name is an error', /Unknown/.test(err('foo(2)')));
+  check('sci: missing bracket is an error', /Missing \)/.test(err('2(3+4')));
+  check('sci: incomplete expression is an error', /Incomplete|Unexpected/.test(err('2+')) && /Empty/.test(err('')));
+  check('sci: fractional factorial rejected', /whole number/.test(err('3.5!')));
+  check('sci: huge factorial rejected', /too large/.test(err('200!')));
+  check('sci: arity checked', /expects/.test(err('sin(1,2)')) && /expects/.test(err('mod(1)')));
+  check('sci: stray characters rejected', /Unexpected/.test(err('2 & 3')));
+  check('sci: format plain and exponential', formatCalcNumber(0.1 + 0.2) === '0.3' && /e\+?13/.test(formatCalcNumber(1e13)) && formatCalcNumber(NaN) === 'Error');
+}
+
+{
+  // Statistics: parsing, summary, quartiles, modes and regression.
+  const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
+
+  const parsed = parseStatsInput('12, 15 9\n22; 30');
+  check('stats parse: mixed separators', JSON.stringify(parsed.numbers) === '[12,15,9,22,30]' && parsed.pairs === null);
+  check('stats parse: junk collected', JSON.stringify(parseStatsInput('1 2 apples\n3 4').rejected) === '["apples"]');
+  const pairParsed = parseStatsInput('1 2\n3 4\n5 6');
+  check('stats parse: two-column rows become pairs', pairParsed.pairs.length === 3 && pairParsed.pairs[2][1] === 6);
+  check('stats parse: single pair is not enough', parseStatsInput('1 2').pairs === null);
+  check('stats parse: ragged rows stay values', parseStatsInput('1 2 3\n4 5 6').pairs === null);
+
+  const s = statsSummary([1, 2, 3, 4]);
+  check('stats: count and sum', s.n === 4 && s.sum === 10);
+  check('stats: mean and median', s.mean === 2.5 && s.median === 2.5);
+  check('stats: quartiles interpolated', s.q1 === 1.75 && s.q3 === 3.25 && s.iqr === 1.5);
+  check('stats: population spread', near(s.variance, 1.25) && near(s.sd, Math.sqrt(1.25)));
+  check('stats: sample spread', near(s.sampleVariance, 5 / 3) && near(s.sampleSd, Math.sqrt(5 / 3)));
+  check('stats: range', s.min === 1 && s.max === 4 && s.range === 3);
+  check('stats: no mode when all unique', s.modes.length === 0);
+  const bimodal = statsSummary([1, 1, 2, 2, 3]);
+  check('stats: tied modes listed', JSON.stringify(bimodal.modes) === '[1,2]', JSON.stringify(bimodal.modes));
+  const one = statsSummary([7]);
+  check('stats: single value', one.n === 1 && one.mean === 7 && one.sampleVariance === null && one.sd === 0);
+  check('stats: empty input', statsSummary([]) === null && statsSummary(null) === null);
+  check('stats: sum of squares', statsSummary([1, 2, 3]).sumSquares === 14);
+
+  const line = linearRegression([[1, 2], [2, 4], [3, 6]]);
+  check('regression: perfect positive line', near(line.slope, 2) && near(line.intercept, 0) && near(line.r, 1) && near(line.r2, 1));
+  const down = linearRegression([[1, 6], [2, 4], [3, 2]]);
+  check('regression: negative slope', near(down.slope, -2) && near(down.r, -1));
+  const noisy = linearRegression([[1, 2.1], [2, 4.3], [3, 6.2], [4, 7.9], [5, 10.4], [6, 12.1]]);
+  check('regression: noisy fit stays high', noisy.slope > 1.9 && noisy.slope < 2.1 && noisy.r > 0.99, JSON.stringify(noisy));
+  check('regression: needs two points', linearRegression([[1, 2]]) === null && linearRegression([]) === null);
+  check('regression: vertical data rejected', linearRegression([[2, 1], [2, 5]]) === null);
+  check('regression: flat y gives r=0', near(linearRegression([[1, 3], [2, 3], [3, 3]]).r, 0));
 }
 
 console.log(`${pass} checks passed, ${fails.length} failed`);
