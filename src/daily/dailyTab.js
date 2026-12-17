@@ -10,12 +10,17 @@ import {
   searchZones, nearestZone, listZones, mapPoint, lonLatFromMap, nightPath,
   clampMapView, zoomMapView, panMapView,
   lookupCity, getWeather, createCalc, evalExpression, formatCalcNumber,
-  parseStatsInput, statsSummary, linearRegression,
+  parseStatsInput, statsSummary, linearRegression, everydaySummary,
   ALARM_DAY_LABELS, parseAlarmTime, alarmDaySummary, nextAlarmAt, alarmDueKey,
   CURRENCIES, getRatesCached, convertMoney, rateSourceLabel,
 } from './daily.js';
 import { WORLD_MAP } from './worldMap.js';
 import { revealPanel } from '../utils/scrollPanel.js';
+import {
+  WORD_LENGTH, MAX_GUESSES, normalizeGuess, buildWordSet, scoreGuess,
+  letterStatesFromGuesses, gameStatus, dayKeyOf, pickPuzzleAnswer, emptyStats,
+  sanitizeStats, updateStats, buildShareText, hintPosition, hintMask, KEY_ROWS,
+} from './wordGame.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,6 +33,7 @@ export const DAILY_TOOLS = [
   { id: 'weather', label: '⛅ Weather', short: '⛅ Sky' },
   { id: 'calc', label: '🧮 Calculator', short: '🧮 Calc' },
   { id: 'currency', label: '💱 Currency', short: '💱 FX' },
+  { id: 'word', label: '🔤 Word Game', short: '🔤 Word' },
 ];
 
 let activeTool = 'clock';
@@ -36,7 +42,9 @@ let watchTimer = null;
 let timerTimer = null;
 let calcKeys = null;
 let clockCleanup = null;
+let wordCleanup = null;
 let calcMode = 'basic';
+let everydayKind = 'percentage';
 let sciAngle = 'deg';
 let sciAns = null;
 let sciHistory = [];
@@ -56,6 +64,10 @@ function stopClocks() {
   if (clockCleanup) {
     clockCleanup();
     clockCleanup = null;
+  }
+  if (wordCleanup) {
+    wordCleanup();
+    wordCleanup = null;
   }
 }
 
@@ -883,7 +895,7 @@ function renderCalc(el) {
     document.removeEventListener('keydown', calcKeys);
     calcKeys = null;
   }
-  const MODES = [['basic', 'Basic'], ['sci', 'Scientific'], ['stats', 'Statistics']];
+  const MODES = [['basic', 'Basic'], ['sci', 'Scientific'], ['stats', 'Statistics'], ['everyday', 'Everyday']];
   el.innerHTML = `
     <div class="dy-seg" role="tablist" aria-label="Calculator mode">
       ${MODES.map(([id, label]) => `<button type="button" role="tab" class="dy-seg-btn" data-calc-mode="${id}" aria-selected="${calcMode === id}">${label}</button>`).join('')}
@@ -898,6 +910,7 @@ function renderCalc(el) {
     pane.innerHTML = '';
     if (calcMode === 'sci') renderSciCalc(pane);
     else if (calcMode === 'stats') renderStatsCalc(pane);
+    else if (calcMode === 'everyday') renderEverydayCalc(pane);
     else renderBasicCalc(pane);
   };
   el.querySelectorAll('[data-calc-mode]').forEach((b) => {
@@ -1225,6 +1238,182 @@ function renderStatsCalc(pane) {
   draw();
 }
 
+
+/* ---------------- everyday calculators (percentage, age, loans...) ---------------- */
+
+const EVERYDAY_TABS = [
+  ['percentage', '％ Percentage'],
+  ['age', '🎂 Age'],
+  ['discount', '🏷️ Discount'],
+  ['tip', '💵 Tip'],
+  ['tipbeforetax', '🧾 Tip before tax'],
+  ['bmi', '⚖️ BMI'],
+  ['loan', '🏦 Loan'],
+  ['rent', '🏠 Prorated rent'],
+];
+
+function isoToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function everydayField(id, label, value, opts = {}) {
+  if (opts.options) {
+    return `<label class="dy-ed-field"><span>${escapeHtml(label)}</span>
+      <select class="form-select" data-ed-field="${id}">${opts.options.map(([v, t]) =>
+        `<option value="${escapeHtml(v)}"${String(value) === String(v) ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`;
+  }
+  return `<label class="dy-ed-field"><span>${escapeHtml(label)}</span>
+    <input class="form-input" type="${opts.type || 'number'}" ${opts.step ? `step="${opts.step}"` : ''} ${opts.min != null ? `min="${opts.min}"` : ''} ${(opts.type || 'number') === 'number' ? 'inputmode="decimal"' : ''} data-ed-field="${id}" value="${escapeHtml(value)}" /></label>`;
+}
+
+function everydayFormHTML(kind) {
+  if (kind === 'percentage') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('mode', 'Work out', 'of', { options: [['of', 'A% of B'], ['is', 'A is what % of B'], ['change', 'Change from A to B']] })}
+        ${everydayField('a', 'First number (A)', '20')}
+        ${everydayField('b', 'Second number (B)', '75')}
+      </div>
+      <p class="editor-hint">Example: 20% of 75 → 15. Switch “Work out” for “A is what % of B” or percentage change.</p>`;
+  }
+  if (kind === 'age') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('dob', 'Date of birth', '1990-01-01', { type: 'date' })}
+        ${everydayField('asOf', 'Age at', isoToday(), { type: 'date' })}
+      </div>
+      <p class="editor-hint">Uses calendar years, months and days in your time zone’s date; leap-day birthdays are handled from the end of February.</p>`;
+  }
+  if (kind === 'discount') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('price', 'Original price', '100')}
+        ${everydayField('pct', 'Discount %', '20')}
+      </div>
+      <p class="editor-hint">Shows the sale price and how much you save.</p>`;
+  }
+  if (kind === 'tip') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('bill', 'Bill amount', '50')}
+        ${everydayField('pct', 'Tip %', '15')}
+        ${everydayField('people', 'Split between', '2')}
+      </div>
+      <p class="editor-hint">Tip is calculated on the bill amount and split evenly between people.</p>`;
+  }
+  if (kind === 'tipbeforetax') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('subtotal', 'Subtotal before tax', '100')}
+        ${everydayField('taxPct', 'Tax %', '8')}
+        ${everydayField('tipPct', 'Tip %', '15')}
+        ${everydayField('people', 'Split between', '2')}
+      </div>
+      <p class="editor-hint">The tip is calculated only on the pre-tax subtotal, then tax is added.</p>`;
+  }
+  if (kind === 'bmi') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('units', 'Units', 'metric', { options: [['metric', 'Metric (kg / cm)'], ['imperial', 'Imperial (lb / inches)']] })}
+        ${everydayField('weight', 'Weight', '70')}
+        ${everydayField('height', 'Height', '175')}
+      </div>
+      <p class="editor-hint" id="dy-ed-bmi-hint">Enter weight in kilograms and height in centimetres.</p>`;
+  }
+  if (kind === 'loan') {
+    return `
+      <div class="dy-ed-grid">
+        ${everydayField('principal', 'Loan amount', '10000')}
+        ${everydayField('rate', 'Annual interest rate %', '5')}
+        ${everydayField('years', 'Term (years)', '5')}
+      </div>
+      <p class="editor-hint">Fixed-rate principal-and-interest payment. Fees, insurance and APR variations are not included.</p>`;
+  }
+  return `
+    <div class="dy-ed-grid">
+      ${everydayField('rent', 'Monthly rent', '1500')}
+      ${everydayField('used', 'Days occupied', '10', { step: '1', min: '0' })}
+      ${everydayField('period', 'Days in billing period', '30', { step: '1', min: '1' })}
+    </div>
+    <p class="editor-hint">For the calendar method enter the days in that month (28–31); for the 30-day method enter 30. Prorated rent = rent × occupied days ÷ period days.</p>`;
+}
+
+function renderEverydayCalc(pane) {
+  pane.innerHTML = `
+    <div class="dy-ed-tabs" role="tablist" aria-label="Everyday calculator">
+      ${EVERYDAY_TABS.map(([id, label]) => `<button type="button" role="tab" class="dy-ed-tab${everydayKind === id ? ' active' : ''}" data-ed-kind="${id}" aria-selected="${everydayKind === id}">${label}</button>`).join('')}
+    </div>
+    <div id="dy-ed-form" class="dy-ed-form"></div>
+    <div id="dy-ed-out" class="dy-ed-out" aria-live="polite"></div>
+    <p class="editor-hint">Everyday calculators run entirely on this device. Amounts have no fixed currency symbol, so they work in any currency.</p>`;
+
+  const formEl = $('dy-ed-form');
+  const outEl = $('dy-ed-out');
+
+  const draw = () => {
+    formEl.innerHTML = everydayFormHTML(everydayKind);
+    if (everydayKind === 'bmi') updateBmiUnits();
+    update();
+  };
+
+  function updateBmiUnits() {
+    const units = formEl.querySelector('[data-ed-field="units"]');
+    const weight = formEl.querySelector('[data-ed-field="weight"]');
+    const height = formEl.querySelector('[data-ed-field="height"]');
+    const hint = $('dy-ed-bmi-hint');
+    if (!units || !weight || !height) return;
+    if (units.value === 'imperial') {
+      weight.closest('.dy-ed-field').querySelector('span').textContent = 'Weight (lb)';
+      height.closest('.dy-ed-field').querySelector('span').textContent = 'Height (inches)';
+      if (hint) hint.textContent = 'Enter weight in pounds and height in inches (for example 5 ft 9 in = 69 in).';
+    } else {
+      weight.closest('.dy-ed-field').querySelector('span').textContent = 'Weight (kg)';
+      height.closest('.dy-ed-field').querySelector('span').textContent = 'Height (cm)';
+      if (hint) hint.textContent = 'Enter weight in kilograms and height in centimetres.';
+    }
+  }
+
+  const readValues = () => {
+    const vals = {};
+    formEl.querySelectorAll('[data-ed-field]').forEach((el) => { vals[el.dataset.edField] = el.value; });
+    return vals;
+  };
+
+  function update() {
+    const values = readValues();
+    const res = everydaySummary(everydayKind, values);
+    if (!res.ok) {
+      outEl.innerHTML = `<p class="dy-ed-error">${escapeHtml(res.error)}</p>`;
+      return;
+    }
+    outEl.innerHTML = `
+      <div class="dy-ed-primary-label">Result</div>
+      <div class="dy-ed-primary">${escapeHtml(res.primary)}</div>
+      <div class="dy-ed-rows">
+        ${res.rows.map((r) => `<div class="dy-ed-row"><span>${escapeHtml(r.label)}</span><strong>${escapeHtml(r.value)}</strong></div>`).join('')}
+      </div>
+      ${res.note ? `<p class="editor-hint">${escapeHtml(res.note)}</p>` : ''}`;
+  }
+
+  pane.querySelector('.dy-ed-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ed-kind]');
+    if (!b || b.dataset.edKind === everydayKind) return;
+    everydayKind = b.dataset.edKind;
+    pane.querySelectorAll('[data-ed-kind]').forEach((x) => {
+      x.classList.toggle('active', x === b);
+      x.setAttribute('aria-selected', String(x === b));
+    });
+    draw();
+  });
+  formEl.addEventListener('input', update);
+  formEl.addEventListener('change', (e) => {
+    if (everydayKind === 'bmi' && e.target.dataset.edField === 'units') updateBmiUnits();
+    update();
+  });
+
+  draw();
+}
 
 /* ---------------- alarms UI ---------------- */
 
@@ -1673,6 +1862,11 @@ function renderDailyPanel() {
     return;
   }
 
+  if (t === 'word') {
+    renderWordGame(el);
+    return;
+  }
+
   if (t === 'currency') {
     const opts = CURRENCIES.map((c) => `<option>${c}</option>`).join('');
     el.innerHTML = `
@@ -1756,4 +1950,439 @@ function renderDailyPanel() {
     });
     load();
   }
+}
+
+/* ---------------- offline 5-letter word game ---------------- */
+
+const WORD_SAVE_KEY = 'ffx-word-game-v1';
+let wordDict = null;
+let wordAnswers = null;
+
+function emptyWordSave() {
+  return { daily: null, practice: null, stats: emptyStats() };
+}
+
+function cleanWordRecord(r, daily) {
+  if (!r || typeof r !== 'object') return null;
+  const guesses = Array.isArray(r.guesses)
+    ? r.guesses.map(normalizeGuess).filter((g) => g.length === WORD_LENGTH).slice(0, MAX_GUESSES)
+    : [];
+  if (daily) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.dayKey || ''))) return null;
+    return { dayKey: r.dayKey, guesses, hintUsed: !!r.hintUsed, finished: !!r.finished };
+  }
+  if (!/^[a-z]{5}$/.test(String(r.answer || ''))) return null;
+  return { answer: r.answer, guesses, hintUsed: !!r.hintUsed, finished: !!r.finished };
+}
+
+function loadWordSave() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(WORD_SAVE_KEY) || 'null');
+    if (!raw || typeof raw !== 'object') return emptyWordSave();
+    return {
+      daily: cleanWordRecord(raw.daily, true),
+      practice: cleanWordRecord(raw.practice, false),
+      stats: sanitizeStats(raw.stats),
+    };
+  } catch {
+    return emptyWordSave();
+  }
+}
+
+function saveWordSave(save) {
+  try { localStorage.setItem(WORD_SAVE_KEY, JSON.stringify(save)); } catch { /* private mode / quota */ }
+}
+
+async function copyWordText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through to legacy path */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+async function renderWordGame(pane) {
+  pane.innerHTML = '<p class="editor-hint">Loading the offline word list…</p>';
+  let data;
+  try {
+    data = await import('./wordData.js');
+  } catch (err) {
+    pane.innerHTML = `<p class="dy-ed-error">Could not load the word list: ${escapeHtml(err && err.message ? err.message : 'unknown error')}</p>`;
+    return;
+  }
+  if (activeTool !== 'word') return;
+  if (!wordDict) wordDict = buildWordSet(data.WORD_GAME_WORDS);
+  if (!wordAnswers) wordAnswers = data.ANSWER_WORDS.split(/\s+/).filter((w) => /^[a-z]{5}$/.test(w));
+  const dict = wordDict;
+  const answers = wordAnswers;
+  const saved = loadWordSave();
+  let mode = 'daily';
+  let current = '';
+  let shakeTimer = null;
+
+  const dailyAnswer = (rec) => pickPuzzleAnswer({ mode: 'daily', dayKey: rec.dayKey, answers });
+  const answerOf = (rec) => (mode === 'daily' ? dailyAnswer(rec) : rec.answer);
+
+  pane.innerHTML = `
+    <div class="wg-wrap">
+      <div class="wg-head">
+        <div>
+          <h3 class="wg-title">Word Game</h3>
+          <p class="editor-hint">Guess the 5-letter word in 6 tries. Green = right letter, right spot; yellow = right letter, wrong spot. Runs fully offline in this browser.</p>
+        </div>
+        <div class="dy-seg wg-mode-seg" role="tablist" aria-label="Word game mode">
+          <button type="button" role="tab" class="dy-seg-btn" data-wg-mode="daily" aria-selected="true">📅 Daily</button>
+          <button type="button" role="tab" class="dy-seg-btn" data-wg-mode="practice" aria-selected="false">∞ Unlimited</button>
+        </div>
+      </div>
+      <div class="wg-layout">
+        <div class="wg-main">
+          <div id="wg-board" class="wg-board" role="group" aria-label="Word guess board"></div>
+          <div id="wg-msg" class="wg-msg" aria-live="polite"></div>
+          <div id="wg-hint-row" class="wg-hint-row hidden"></div>
+          <div id="wg-result" class="wg-result hidden"></div>
+          <div id="wg-keys" class="wg-keys" aria-label="On-screen keyboard"></div>
+          <div class="wg-actions">
+            <button type="button" class="btn-secondary btn-mini" id="wg-hint">💡 Hint (1 per game)</button>
+          </div>
+        </div>
+        <aside class="wg-side">
+          <div id="wg-stats" class="wg-stats"></div>
+        </aside>
+      </div>
+    </div>`;
+
+  const boardEl = $('wg-board');
+  const msgEl = $('wg-msg');
+  const hintRow = $('wg-hint-row');
+  const resultEl = $('wg-result');
+  const keysEl = $('wg-keys');
+  const hintBtn = $('wg-hint');
+  const statsEl = $('wg-stats');
+
+  function getRecord() {
+    if (mode === 'daily') {
+      const today = dayKeyOf(new Date());
+      if (!saved.daily || saved.daily.dayKey !== today) {
+        saved.daily = { dayKey: today, guesses: [], hintUsed: false, finished: false };
+        current = '';
+        saveWordSave(saved);
+      }
+      const status = gameStatus(saved.daily.guesses, dailyAnswer(saved.daily), MAX_GUESSES);
+      if (status !== 'playing' && !saved.daily.finished) {
+        // Recovered already-finished game from storage: never count it twice.
+        saved.daily.finished = true;
+        saveWordSave(saved);
+      }
+      return saved.daily;
+    }
+    if (!saved.practice || !answers.includes(saved.practice.answer)) {
+      const previous = saved.practice && saved.practice.answer;
+      saved.practice = {
+        answer: pickPuzzleAnswer({ mode: 'unlimited', answers, previous, rng: Math.random }) || 'crane',
+        guesses: [], hintUsed: false, finished: false,
+      };
+      current = '';
+      saveWordSave(saved);
+    }
+    return saved.practice;
+  }
+
+  function say(msg) {
+    msgEl.textContent = msg || '';
+  }
+
+  function shake() {
+    boardEl.classList.remove('wg-shake');
+    void boardEl.offsetWidth;
+    boardEl.classList.add('wg-shake');
+    clearTimeout(shakeTimer);
+    shakeTimer = setTimeout(() => boardEl.classList.remove('wg-shake'), 400);
+  }
+
+  function renderBoard() {
+    const rec = getRecord();
+    const answer = answerOf(rec);
+    const status = gameStatus(rec.guesses, answer, MAX_GUESSES);
+    const rows = [];
+    for (let r = 0; r < MAX_GUESSES; r++) {
+      const tiles = [];
+      let word = '';
+      let score = null;
+      if (r < rec.guesses.length) {
+        word = rec.guesses[r];
+        score = scoreGuess(word, answer);
+      } else if (r === rec.guesses.length && status === 'playing') {
+        word = current;
+      }
+      for (let c = 0; c < WORD_LENGTH; c++) {
+        const ch = word[c] || '';
+        let cls = 'wg-tile';
+        if (score) cls += ` ${score[c]}`;
+        else if (ch) cls += ' filled';
+        else if (r === rec.guesses.length && status === 'playing') cls += ' current';
+        tiles.push(`<span class="${cls}" aria-hidden="true">${ch ? escapeHtml(ch.toUpperCase()) : ''}</span>`);
+      }
+      const label = r < rec.guesses.length ? `Guess ${r + 1}: ${word.toUpperCase()}` : `Row ${r + 1}`;
+      rows.push(`<div class="wg-row" role="group" aria-label="${escapeHtml(label)}">${tiles.join('')}</div>`);
+    }
+    boardEl.innerHTML = rows.join('');
+  }
+
+  function renderKeys() {
+    const rec = getRecord();
+    const answer = answerOf(rec);
+    const status = gameStatus(rec.guesses, answer, MAX_GUESSES);
+    const over = status !== 'playing';
+    const states = letterStatesFromGuesses(rec.guesses, answer);
+    const rowHtml = (row, specialStart, specialEnd) => {
+      const keys = row.split('').map((ch) => {
+        const st = states[ch] ? ` ${states[ch]}` : '';
+        return `<button type="button" class="wg-key${st}" data-wg-key="${ch}"${over ? ' disabled' : ''} aria-label="Letter ${ch.toUpperCase()}">${ch.toUpperCase()}</button>`;
+      });
+      if (specialStart) keys.unshift(`<button type="button" class="wg-key wg-key-special" data-wg-key="enter"${over ? ' disabled' : ''}>Enter</button>`);
+      if (specialEnd) keys.push(`<button type="button" class="wg-key wg-key-special" data-wg-key="back"${over ? ' disabled' : ''} aria-label="Backspace">⌫</button>`);
+      return `<div class="wg-key-row">${keys.join('')}</div>`;
+    };
+    keysEl.innerHTML = rowHtml(KEY_ROWS[0]) + rowHtml(KEY_ROWS[1], true, false) + rowHtml(KEY_ROWS[2], false, true);
+  }
+
+  function renderHint() {
+    const rec = getRecord();
+    const answer = answerOf(rec);
+    const status = gameStatus(rec.guesses, answer, MAX_GUESSES);
+    if (rec.hintUsed && status === 'playing') {
+      const pos = hintPosition(answer, rec.guesses);
+      hintRow.textContent = pos == null ? '💡 Hint: all positions are already revealed by green letters.' : `💡 Hint: ${hintMask(answer, pos)}`;
+      hintRow.classList.remove('hidden');
+    } else {
+      hintRow.classList.add('hidden');
+      hintRow.textContent = '';
+    }
+    hintBtn.disabled = rec.hintUsed || status !== 'playing';
+    hintBtn.textContent = rec.hintUsed ? '💡 Hint used' : '💡 Hint (1 per game)';
+  }
+
+  function renderResult() {
+    const rec = getRecord();
+    const answer = answerOf(rec);
+    const status = gameStatus(rec.guesses, answer, MAX_GUESSES);
+    if (status === 'playing') {
+      resultEl.classList.add('hidden');
+      resultEl.innerHTML = '';
+      return;
+    }
+    const won = status === 'won';
+    const dayKey = mode === 'daily' ? rec.dayKey : '';
+    const share = buildShareText({ dayKey, guesses: rec.guesses, answer, maxGuesses: MAX_GUESSES, hint: rec.hintUsed });
+    const title = won
+      ? (mode === 'daily' ? `🎉 Solved the daily in ${rec.guesses.length}/${MAX_GUESSES}!` : `🎉 Solved in ${rec.guesses.length}/${MAX_GUESSES}!`)
+      : `The word was ${answer.toUpperCase()}.`;
+    const sub = won
+      ? (mode === 'daily' ? 'A new daily word arrives at midnight UTC. Come back tomorrow, or keep practising below.' : 'Nice work. Start a fresh unlimited word whenever you like.')
+      : (mode === 'daily' ? 'A new daily word arrives at midnight UTC. Unlimited practice never runs out.' : 'Keep going - unlimited words have no limit.');
+    const actions = mode === 'daily'
+      ? `<button type="button" class="btn-secondary btn-mini" data-wg-action="copy">📋 Copy result</button>
+         <button type="button" class="btn-primary btn-mini" data-wg-action="practice">∞ Play unlimited</button>`
+      : `<button type="button" class="btn-secondary btn-mini" data-wg-action="copy">📋 Copy result</button>
+         <button type="button" class="btn-primary btn-mini" data-wg-action="new">New word</button>`;
+    resultEl.innerHTML = `
+      <div class="wg-result-title">${escapeHtml(title)}</div>
+      <p class="editor-hint">${escapeHtml(sub)}</p>
+      <textarea id="wg-share-text" class="wg-share-text" readonly rows="${rec.guesses.length + 1}" aria-label="Spoiler-free result to share">${escapeHtml(share)}</textarea>
+      <div class="editor-actions">${actions}</div>`;
+    resultEl.classList.remove('hidden');
+  }
+
+  function renderStats() {
+    const s = sanitizeStats(saved.stats);
+    const pct = s.played ? Math.round((s.wins / s.played) * 100) : 0;
+    const max = Math.max(1, ...Object.values(s.distribution));
+    const bars = [1, 2, 3, 4, 5, 6].map((n) => {
+      const count = s.distribution[n] || 0;
+      const width = Math.round((count / max) * 100);
+      return `<div class="wg-bar-row"><span class="wg-bar-n">${n}</span><div class="wg-bar-track"><div class="wg-bar-fill" style="width:${width}%"></div></div><span class="wg-bar-count">${count}</span></div>`;
+    }).join('');
+    statsEl.innerHTML = `
+      <div class="wg-stats-title">Statistics</div>
+      <div class="wg-stats-grid">
+        <div><strong>${s.played}</strong><span>Played</span></div>
+        <div><strong>${pct}%</strong><span>Win rate</span></div>
+        <div><strong>${s.currentStreak}</strong><span>Current streak</span></div>
+        <div><strong>${s.maxStreak}</strong><span>Max streak</span></div>
+      </div>
+      <div class="wg-dist-title">Guess distribution</div>
+      <div class="wg-dist">${bars}</div>
+      <p class="editor-hint">Saved only in this browser. Daily and unlimited finished games both count; a win extends the streak, a loss resets it.</p>`;
+  }
+
+  function renderModeButtons() {
+    pane.querySelectorAll('[data-wg-mode]').forEach((b) => {
+      const on = b.dataset.wgMode === mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  }
+
+  function refreshAll() {
+    renderModeButtons();
+    renderBoard();
+    renderKeys();
+    renderHint();
+    renderResult();
+    renderStats();
+  }
+
+  function pressKey(key) {
+    const rec = getRecord();
+    const answer = answerOf(rec);
+    const status = gameStatus(rec.guesses, answer, MAX_GUESSES);
+    if (status !== 'playing') return;
+
+    if (key === 'enter') {
+      if (current.length < WORD_LENGTH) { say('Not enough letters.'); shake(); return; }
+      if (!dict.has(current)) { say('Not in the word list. Try another 5-letter word.'); shake(); return; }
+      rec.guesses.push(current);
+      const won = scoreGuess(current, answer).every((s) => s === 'correct');
+      const guessCount = rec.guesses.length;
+      current = '';
+      if (won || guessCount >= MAX_GUESSES) {
+        rec.finished = true;
+        saved.stats = updateStats(saved.stats, { won, guessCount });
+        say(won ? `Solved in ${guessCount}/${MAX_GUESSES}!` : `Out of guesses - the word was ${answer.toUpperCase()}.`);
+      } else {
+        const left = MAX_GUESSES - guessCount;
+        say(`${left} guess${left === 1 ? '' : 'es'} left.`);
+      }
+      saveWordSave(saved);
+      refreshAll();
+      return;
+    }
+    if (key === 'back') {
+      if (!current.length) return;
+      current = current.slice(0, -1);
+      say('');
+      renderBoard();
+      return;
+    }
+    if (/^[a-z]$/.test(key) && current.length < WORD_LENGTH) {
+      current += key;
+      say('');
+      renderBoard();
+    }
+  }
+
+  function startPractice() {
+    mode = 'practice';
+    const previous = saved.practice && saved.practice.answer;
+    saved.practice = {
+      answer: pickPuzzleAnswer({ mode: 'unlimited', answers, previous, rng: Math.random }) || 'crane',
+      guesses: [], hintUsed: false, finished: false,
+    };
+    current = '';
+    say('');
+    saveWordSave(saved);
+    refreshAll();
+  }
+
+  pane.querySelectorAll('[data-wg-mode]').forEach((b) => {
+    b.addEventListener('click', () => {
+      if (b.dataset.wgMode === mode) return;
+      mode = b.dataset.wgMode === 'practice' ? 'practice' : 'daily';
+      current = '';
+      say('');
+      refreshAll();
+    });
+  });
+
+  keysEl.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wg-key]');
+    if (!b || b.disabled) return;
+    b.blur();
+    pressKey(b.dataset.wgKey);
+  });
+
+  hintBtn.addEventListener('click', () => {
+    const rec = getRecord();
+    const answer = answerOf(rec);
+    if (rec.hintUsed || gameStatus(rec.guesses, answer, MAX_GUESSES) !== 'playing') return;
+    const pos = hintPosition(answer, rec.guesses);
+    if (pos == null) { say('All positions are already revealed by green letters.'); return; }
+    rec.hintUsed = true;
+    saveWordSave(saved);
+    renderHint();
+    say('Hint used: one answer letter is revealed above the keyboard.');
+  });
+
+  resultEl.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-wg-action]');
+    if (!b) return;
+    const act = b.dataset.wgAction;
+    if (act === 'new') {
+      startPractice();
+      return;
+    }
+    if (act === 'practice') {
+      mode = 'practice';
+      current = '';
+      say('');
+      refreshAll();
+      return;
+    }
+    if (act === 'copy') {
+      const ta = $('wg-share-text');
+      const text = ta ? ta.value : '';
+      if (!text) return;
+      const ok = await copyWordText(text);
+      if (ok) {
+        b.textContent = '✅ Copied';
+        say('Spoiler-free result copied to the clipboard.');
+      } else {
+        if (ta) { ta.focus(); ta.select(); }
+        say('Automatic copy was blocked - the result text is selected so you can copy it.');
+      }
+    }
+  });
+
+  const onKeyDown = (e) => {
+    if (activeTool !== 'word' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tab = $('tab-content-daily');
+    if (!tab || tab.classList.contains('hidden')) return;
+    const tgt = e.target;
+    const tag = tgt && tgt.tagName ? tgt.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tgt && tgt.isContentEditable)) return;
+    if (e.key === 'Enter') {
+      if (tgt && tgt.closest && tgt.closest('button, a, #wg-result')) return; // let controls work normally
+      e.preventDefault();
+      pressKey('enter');
+    } else if (e.key === 'Backspace') {
+      e.preventDefault();
+      pressKey('back');
+    } else if (/^[a-zA-Z]$/.test(e.key)) {
+      e.preventDefault();
+      pressKey(e.key.toLowerCase());
+    }
+  };
+  document.addEventListener('keydown', onKeyDown);
+  wordCleanup = () => {
+    document.removeEventListener('keydown', onKeyDown);
+    clearTimeout(shakeTimer);
+  };
+
+  refreshAll();
 }

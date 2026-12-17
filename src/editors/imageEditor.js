@@ -9,6 +9,7 @@ import { scanBuffer, formatFromName } from '../metadataRemover.js';
 import JSZip from 'jszip';
 import { extractPalette } from './palette.js';
 import { recognizeImage, ocrSizeMB, OCR_MODES, OCR_LAYOUTS, OCR_PASSES } from './ocr.js';
+import { loadImageForCanvas, isSupportedImageFile } from '../utils/imageDecode.js';
 
 const EDITOR_MAX_DIM = 2400;
 const HISTORY_LIMIT = 25;
@@ -78,7 +79,7 @@ export function setupImageEditor() {
     e.preventDefault();
     empty.classList.remove('dragover');
     const f = e.dataTransfer.files[0];
-    if (f && f.type.startsWith('image/')) loadImageFile(f);
+    if (f && isSupportedImageFile(f)) loadImageFile(f);
   });
 
   // Toolbar
@@ -115,32 +116,28 @@ export function setupImageEditor() {
 }
 
 // ---------- Image loading ----------
-function loadImageFile(file) {
+async function loadImageFile(file) {
   stopActiveCapture();
   originalBlob = file;
-  const reader = new FileReader();
-  reader.onload = () => {
-    const img = new Image();
-    img.onload = () => {
-      let { width, height } = img;
-      const scale = Math.min(1, EDITOR_MAX_DIM / Math.max(width, height));
-      width = Math.round(width * scale);
-      height = Math.round(height * scale);
-      editorCanvas.width = width;
-      editorCanvas.height = height;
-      editorCtx.drawImage(img, 0, 0, width, height);
-      originalImageData = snapshot();
-      history = [originalImageData];
-      histIndex = 0;
-      $('editor-empty').classList.add('hidden');
-      $('editor-workspace').classList.remove('hidden');
-      clearOverlay();
-      closeTool();
-      updateHistoryButtons();
-    };
-    img.src = reader.result;
-  };
-  reader.readAsDataURL(file);
+  let decoded;
+  try {
+    decoded = await loadImageForCanvas(file, { maxDimension: EDITOR_MAX_DIM });
+  } catch (err) {
+    toast(err && err.message ? err.message : 'Could not load that image.');
+    return;
+  }
+  const { width, height } = decoded;
+  editorCanvas.width = width;
+  editorCanvas.height = height;
+  editorCtx.drawImage(decoded.canvas, 0, 0);
+  originalImageData = snapshot();
+  history = [originalImageData];
+  histIndex = 0;
+  $('editor-empty').classList.add('hidden');
+  $('editor-workspace').classList.remove('hidden');
+  clearOverlay();
+  closeTool();
+  updateHistoryButtons();
 }
 
 // ---------- History ----------
@@ -1945,7 +1942,7 @@ function openCamPhoto() {
 async function openOcr() {
   controlsEl.innerHTML = `
     <h3 class="controls-title">📝 OCR - Image to Text</h3>
-    <p class="editor-hint">Reads printed English text out of the photo. Best on high-contrast scans and screenshots.</p>
+    <p class="editor-hint">Reads printed text out of the photo (English, Hindi, Bengali, Spanish, Portuguese and Arabic). Best on high-contrast scans and screenshots with the matching script.</p>
     <label class="control-label" for="ocr-mode">Quality</label>
     <select id="ocr-mode" class="form-select">
       ${Object.entries(OCR_MODES).map(([v, m]) => `<option value="${v}"${v === 'smart' ? ' selected' : ''}>${m.label}</option>`).join('')}

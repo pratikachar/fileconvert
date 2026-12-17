@@ -119,6 +119,11 @@
 
       <!-- TAB 1: FILE CONVERTER -->
       <div id="tab-content-converter" class="tab-content active">
+        <div class="conv-mode-bar" role="tablist" aria-label="Converter and image studio">
+          <button type="button" role="tab" class="conv-mode-btn active" data-conv-mode="converter" aria-selected="true">📁 File Converter</button>
+          <button type="button" role="tab" class="conv-mode-btn" data-conv-mode="studio" aria-selected="false">🖼️ Image Studio</button>
+        </div>
+        <div id="converter-main">
         <!-- Hero Section -->
         <section class="hero">
           <h1 class="hero-title">
@@ -256,6 +261,9 @@
                 <span class="tag tag-input">PNG</span>
                 <span class="tag tag-input">JPG</span>
                 <span class="tag tag-input">WebP</span>
+                <span class="tag tag-input">AVIF</span>
+                <span class="tag tag-input">HEIC</span>
+                <span class="tag tag-input">JFIF</span>
                 <span class="tag tag-input">BMP</span>
                 <span class="tag tag-input">GIF</span>
                 <span class="tag tag-input">SVG</span>
@@ -336,6 +344,8 @@
             </div>
           </div>
         </section>
+        </div><!-- /converter-main -->
+        <div id="studio-main" class="hidden"></div>
       </div>
 
       <!-- TAB 2: ICON GENERATOR -->

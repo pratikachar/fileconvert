@@ -75,6 +75,29 @@ export async function extractPages(bytes, pages) {
   return out.save();
 }
 
+/**
+ * Re-save a PDF with compressed object streams (useObjectStreams). This can
+ * shrink files that were written with uncompressed xref/object tables, but it
+ * never re-encodes images or fonts and cannot remove content. Returns the
+ * smaller of { bytes, originalBytes, optimizedBytes, saved } - callers should
+ * only offer the result when it is actually smaller.
+ */
+export async function optimizePdf(bytes) {
+  if (!bytes || !bytes.length) throw new Error('Load a PDF first.');
+  const src = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const doc = await PDFDocument.load(src, { ignoreEncryption: true });
+  const out = await doc.save({ useObjectStreams: true });
+  const originalBytes = src.length;
+  const optimizedBytes = out.length;
+  return {
+    bytes: out,
+    originalBytes,
+    optimizedBytes,
+    saved: Math.max(0, originalBytes - optimizedBytes),
+    smaller: optimizedBytes < originalBytes,
+  };
+}
+
 /** Rotate the given 0-based pages by 90/180/270 degrees. */
 export async function rotatePages(bytes, pages, angle = 90) {
   if (![90, 180, 270].includes(angle)) throw new Error('Angle must be 90, 180 or 270.');

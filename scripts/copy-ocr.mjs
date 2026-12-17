@@ -48,6 +48,8 @@ const LANGS = [
   { code: 'hin', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/hin/4.0.0/hin.traineddata.gz' },
   { code: 'ben', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/ben/4.0.0/ben.traineddata.gz' },
   { code: 'spa', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/spa/4.0.0/spa.traineddata.gz' },
+  { code: 'por', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/por/4.0.0/por.traineddata.gz' },
+  { code: 'ara', url: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/ara/4.0.0/ara.traineddata.gz' },
 ];
 
 let langBytes = 0;

@@ -1069,6 +1069,237 @@ export function formatCalcNumber(v) {
   return String(Math.round(v * 1e10) / 1e10);
 }
 
+/* ---------------- everyday calculators ---------------- */
+
+function everydayNum(v) {
+  if (v === '' || v == null) return NaN;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+function everydayMoney(n) {
+  if (!Number.isFinite(n)) return '-';
+  return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function everydayNumText(n, digits = 2) {
+  if (!Number.isFinite(n)) return '-';
+  const factor = 10 ** digits;
+  const rounded = Math.round(n * factor) / factor;
+  return rounded.toLocaleString('en-US', { maximumFractionDigits: digits });
+}
+
+function parseIsoDay(s) {
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  if (y < 1 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+  return { y, m: mo, d, day: Math.round(dt.getTime() / 86400000) };
+}
+
+function addMonthsClamped(base, months) {
+  const total = base.y * 12 + (base.m - 1) + months;
+  const y = Math.floor(total / 12);
+  const m = total - y * 12 + 1;
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { y, m, d: Math.min(base.d, daysInMonth) };
+}
+
+function addYearsClamped(base, years) {
+  return addMonthsClamped(base, years * 12);
+}
+
+function dayNumber(p) {
+  return Math.round(Date.UTC(p.y, p.m - 1, p.d) / 86400000);
+}
+
+/**
+ * Dedicated everyday calculator logic (Daily tab, "Everyday" mode).
+ * Pure and deterministic: inputs are a plain object of strings/numbers and the
+ * result is `{ ok: true, primary, rows, note? }` or `{ ok: false, error }`.
+ * Currency amounts are plain numbers (the UI shows no currency symbol so the
+ * same calculator works for any currency).
+ */
+export function everydaySummary(kind, values = {}) {
+  const fail = (error) => ({ ok: false, error });
+  const num = (key) => everydayNum(values[key]);
+
+  if (kind === 'percentage') {
+    const mode = values.mode || 'of';
+    const a = num('a'), b = num('b');
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return fail('Enter both numbers.');
+    if (mode === 'is') {
+      if (b === 0) return fail('The second number cannot be zero.');
+      return { ok: true, primary: `${everydayNumText((a / b) * 100)}%`, rows: [{ label: 'Calculation', value: `${everydayNumText(a)} is ${everydayNumText((a / b) * 100)}% of ${everydayNumText(b)}` }] };
+    }
+    if (mode === 'change') {
+      if (a === 0) return fail('The starting value cannot be zero.');
+      const pct = ((b - a) / a) * 100;
+      const dir = pct > 0 ? 'increase' : pct < 0 ? 'decrease' : 'no change';
+      return { ok: true, primary: `${pct > 0 ? '+' : ''}${everydayNumText(pct)}%`, rows: [{ label: 'Change', value: `${everydayNumText(Math.abs(b - a))} (${dir})` }] };
+    }
+    return {
+      ok: true,
+      primary: everydayNumText((a * b) / 100),
+      rows: [{ label: 'Calculation', value: `${everydayNumText(a)}% × ${everydayNumText(b)}` }],
+    };
+  }
+
+  if (kind === 'age') {
+    const dob = parseIsoDay(values.dob);
+    const asOf = parseIsoDay(values.asOf);
+    if (!dob) return fail('Enter a valid date of birth.');
+    if (!asOf) return fail('Enter a valid "as of" date.');
+    if (asOf.day < dob.day) return fail('The "as of" date must be on or after the date of birth.');
+    let years = asOf.y - dob.y;
+    if (dayNumber(addYearsClamped(dob, years)) > asOf.day) years--;
+    const afterYears = addYearsClamped(dob, years);
+    let months = 0;
+    while (dayNumber(addMonthsClamped(afterYears, months + 1)) <= asOf.day) months++;
+    const afterMonths = addMonthsClamped(afterYears, months);
+    const days = asOf.day - dayNumber(afterMonths);
+    const totalDays = asOf.day - dob.day;
+    const bornWeekday = new Date(Date.UTC(dob.y, dob.m - 1, dob.d)).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+    const birthday = addYearsClamped(dob, asOf.y - dob.y);
+    let untilBirthday = dayNumber(birthday) - asOf.day;
+    if (untilBirthday < 0) untilBirthday = dayNumber(addYearsClamped(dob, asOf.y - dob.y + 1)) - asOf.day;
+    return {
+      ok: true,
+      primary: `${years} ${years === 1 ? 'year' : 'years'}, ${months} ${months === 1 ? 'month' : 'months'}, ${days} ${days === 1 ? 'day' : 'days'}`,
+      rows: [
+        { label: 'Total days', value: everydayNumText(totalDays, 0) },
+        { label: 'Total weeks', value: `${everydayNumText(Math.floor(totalDays / 7), 0)} weeks ${totalDays % 7} days` },
+        { label: 'Born on', value: bornWeekday },
+        { label: 'Next birthday', value: untilBirthday === 0 ? 'Today' : `in ${untilBirthday} day${untilBirthday === 1 ? '' : 's'}` },
+      ],
+    };
+  }
+
+  if (kind === 'discount') {
+    const price = num('price'), pct = num('pct');
+    if (!Number.isFinite(price) || !Number.isFinite(pct)) return fail('Enter the price and discount percent.');
+    if (price < 0) return fail('Price cannot be negative.');
+    if (pct < 0 || pct > 100) return fail('Discount must be between 0 and 100%.');
+    const saved = (price * pct) / 100;
+    return {
+      ok: true,
+      primary: everydayMoney(price - saved),
+      rows: [
+        { label: 'You save', value: everydayMoney(saved) },
+        { label: 'Original price', value: everydayMoney(price) },
+      ],
+    };
+  }
+
+  if (kind === 'tip') {
+    const bill = num('bill'), pct = num('pct');
+    const people = values.people === '' || values.people == null ? 1 : num('people');
+    if (!Number.isFinite(bill) || !Number.isFinite(pct) || !Number.isFinite(people)) return fail('Enter bill, tip percent and number of people.');
+    if (bill < 0 || pct < 0) return fail('Bill and tip percent cannot be negative.');
+    if (!Number.isInteger(people) || people < 1) return fail('Split between at least 1 person (whole number).');
+    const tip = (bill * pct) / 100;
+    const total = bill + tip;
+    return {
+      ok: true,
+      primary: everydayMoney(total / people),
+      rows: [
+        { label: 'Tip', value: everydayMoney(tip) },
+        { label: 'Total', value: everydayMoney(total) },
+        { label: 'Per person', value: everydayMoney(total / people) },
+      ],
+    };
+  }
+
+  if (kind === 'tipbeforetax') {
+    const subtotal = num('subtotal'), taxPct = num('taxPct'), tipPct = num('tipPct');
+    const people = values.people === '' || values.people == null ? 1 : num('people');
+    if (![subtotal, taxPct, tipPct, people].every(Number.isFinite)) return fail('Fill in subtotal, tax, tip and people.');
+    if (subtotal < 0 || taxPct < 0 || tipPct < 0) return fail('Amounts and percentages cannot be negative.');
+    if (!Number.isInteger(people) || people < 1) return fail('Split between at least 1 person (whole number).');
+    const tip = (subtotal * tipPct) / 100;
+    const tax = (subtotal * taxPct) / 100;
+    const total = subtotal + tax + tip;
+    return {
+      ok: true,
+      primary: everydayMoney(total / people),
+      rows: [
+        { label: 'Tip (on pre-tax subtotal)', value: everydayMoney(tip) },
+        { label: 'Tax', value: everydayMoney(tax) },
+        { label: 'Total', value: everydayMoney(total) },
+        { label: 'Per person', value: everydayMoney(total / people) },
+      ],
+      note: 'Tip is calculated from the subtotal before tax.',
+    };
+  }
+
+  if (kind === 'bmi') {
+    const metric = values.units !== 'imperial';
+    const weight = num('weight'), height = num('height');
+    if (!Number.isFinite(weight) || !Number.isFinite(height)) return fail(metric ? 'Enter weight in kg and height in cm.' : 'Enter weight in lb and height in inches.');
+    if (weight <= 0 || height <= 0) return fail('Weight and height must be greater than zero.');
+    const kg = metric ? weight : weight * 0.45359237;
+    const meters = metric ? height / 100 : height * 0.0254;
+    const bmi = kg / (meters * meters);
+    if (!Number.isFinite(bmi)) return fail('Those measurements are out of range.');
+    const category = bmi < 18.5 ? 'Underweight' : bmi < 25 ? 'Healthy range' : bmi < 30 ? 'Overweight' : 'Obese range';
+    return {
+      ok: true,
+      primary: everydayNumText(bmi, 1),
+      rows: [{ label: 'Category', value: category }],
+      note: 'BMI is a rough screening number, not medical advice; it can misclassify athletes, children and pregnant people.',
+    };
+  }
+
+  if (kind === 'loan') {
+    const principal = num('principal'), rate = num('rate'), years = num('years');
+    if (![principal, rate, years].every(Number.isFinite)) return fail('Enter loan amount, annual rate and term.');
+    if (principal <= 0) return fail('Loan amount must be greater than zero.');
+    if (rate < 0) return fail('Interest rate cannot be negative.');
+    if (years <= 0) return fail('Term must be greater than zero.');
+    const n = Math.round(years * 12);
+    if (n < 1) return fail('Term must be at least one month.');
+    const monthlyRate = rate / 100 / 12;
+    const payment = monthlyRate === 0
+      ? principal / n
+      : (principal * monthlyRate * (1 + monthlyRate) ** n) / ((1 + monthlyRate) ** n - 1);
+    if (!Number.isFinite(payment)) return fail('Those loan values are out of range.');
+    const total = payment * n;
+    return {
+      ok: true,
+      primary: everydayMoney(payment),
+      rows: [
+        { label: 'Monthly payments', value: `${n} (${everydayNumText(years)} years)` },
+        { label: 'Total repaid', value: everydayMoney(total) },
+        { label: 'Total interest', value: everydayMoney(total - principal) },
+      ],
+      note: 'Principal and interest only; fees, insurance and APR variations are not included.',
+    };
+  }
+
+  if (kind === 'rent') {
+    const rent = num('rent'), used = num('used'), period = num('period');
+    if (![rent, used, period].every(Number.isFinite)) return fail('Enter monthly rent, days occupied and days in the billing period.');
+    if (rent < 0) return fail('Rent cannot be negative.');
+    if (!Number.isInteger(period) || period < 1 || period > 31) return fail('Days in the period must be a whole number from 1 to 31.');
+    if (!Number.isInteger(used) || used < 0 || used > period) return fail(`Days occupied must be a whole number from 0 to ${period}.`);
+    const daily = rent / period;
+    return {
+      ok: true,
+      primary: everydayMoney(daily * used),
+      rows: [
+        { label: 'Daily rate', value: everydayMoney(daily) },
+        { label: `Occupied ${used} of ${period} days`, value: `${everydayNumText((used / period) * 100, 1)}% of the period` },
+        { label: 'Full monthly rent', value: everydayMoney(rent) },
+      ],
+      note: 'Use the actual days in the billing month, or enter 30 for a 30-day method.',
+    };
+  }
+
+  return fail('Unknown calculator.');
+}
+
 /* ---------------- statistics ---------------- */
 
 /** Linear-interpolated quantile (same method as Excel PERCENTILE.INC). */

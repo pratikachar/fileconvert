@@ -32,6 +32,7 @@ export const PDF_TOOLS = [
   { id: 'rotate', label: '🔄 Rotate Pages', short: '🔄 Rotate' },
   { id: 'text', label: '📝 PDF → Text', short: '📝 Text' },
   { id: 'watermark', label: '💧 Watermark', short: '💧 Mark' },
+  { id: 'optimize', label: '🗜️ Optimize PDF', short: '🗜️ Optimize' },
 ];
 
 /**
@@ -257,7 +258,7 @@ function renderPdfTools() {
     if (t.id === 'merge') {
       disabled = nPdf < 2;
       why = 'Load at least 2 PDFs to merge them.';
-    } else if (t.id === 'split' || t.id === 'rotate' || t.id === 'watermark' || t.id === 'text') {
+    } else if (t.id === 'split' || t.id === 'rotate' || t.id === 'watermark' || t.id === 'text' || t.id === 'optimize') {
       disabled = nPdf < 1;
       why = 'Load a PDF first.';
     } else if (t.id === 'images') {
@@ -577,7 +578,51 @@ function renderPdfPanel() {
 
   if (t === 'watermark') {
     renderWatermarkPanel(el);
+    return;
   }
+
+  if (t === 'optimize') {
+    renderOptimizePanel(el);
+  }
+}
+
+/* ---------------- optimize panel ---------------- */
+
+function renderOptimizePanel(el) {
+  const list = pdfs();
+  el.innerHTML = `
+    <label class="control-label" for="pdf-opt-file">PDF</label>
+    <select id="pdf-opt-file" class="form-select">${fileOptions(list)}</select>
+    <p class="field-hint">Re-saves the PDF with compressed object streams. This can shrink files that stored their structure uncompressed, but it never re-encodes pictures, fonts or embedded files - a scanned or mostly-image PDF may barely change or even grow slightly. The optimized copy is only offered when it is actually smaller.</p>
+    <div class="editor-actions">
+      <button type="button" class="btn-primary" id="pdf-run">Optimize structure</button>
+    </div>
+    <p class="field-hint" id="pdf-status"></p>`;
+  $('pdf-run').addEventListener('click', async () => {
+    const f = list.find((x) => x.id === +$('pdf-opt-file').value);
+    if (!f) return;
+    setBusy('Optimizing PDF structure…');
+    try {
+      const PT = await ensurePdfLib(setBusy);
+      const bytes = new Uint8Array(await f.file.arrayBuffer());
+      const out = await PT.optimizePdf(bytes);
+      if (out.smaller) {
+        const base = f.name.replace(/\.pdf$/i, '');
+        addResult(`${base}-optimized.pdf`, out.bytes, 'application/pdf');
+        const pct = Math.round((out.saved / out.originalBytes) * 100);
+        $('pdf-status').textContent = `Saved ${formatBytes(out.saved)} (${pct}%): ${formatBytes(out.originalBytes)} → ${formatBytes(out.optimizedBytes)}.`;
+        toast(`Optimized PDF saved ${formatBytes(out.saved)}.`);
+      } else {
+        $('pdf-status').textContent = `Not smaller: original ${formatBytes(out.originalBytes)}, re-saved ${formatBytes(out.optimizedBytes)}. The original is already compact and stays unchanged - nothing was added to Results.`;
+        toast('Already compact - the original was kept.');
+      }
+    } catch (err) {
+      $('pdf-status').textContent = '';
+      toast('Optimize failed: ' + (err && err.message ? err.message : err));
+    } finally {
+      setIdle();
+    }
+  });
 }
 
 /* ---------------- watermark panel ---------------- */

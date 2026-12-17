@@ -45,6 +45,8 @@ export const OCR_LANGS = Object.freeze({
   hin: 'Hindi',
   ben: 'Bengali',
   spa: 'Spanish',
+  por: 'Portuguese',
+  ara: 'Arabic',
 });
 
 /** Long-side cap for OCR canvases. Beyond this, detail gains are not worth the time. */

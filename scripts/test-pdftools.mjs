@@ -11,7 +11,7 @@ import {
   WATERMARK_POSITIONS, WATERMARK_FONTS, WATERMARK_PRESETS, WATERMARK_MAX_TEXT,
   watermarkDefaults, hexToRgb01, normalizeWatermarkOptions, rotatedBox, anchorForBox,
   marginBox, watermarkCentres, visibleSize, visibleToPage, pageAngleFor,
-  canEncodeStandardText, pdfPageInfo, applyWatermark,
+  canEncodeStandardText, pdfPageInfo, applyWatermark, optimizePdf,
 } from '../src/pdftools/pdftools.js';
 import { PDF_TOOLS, WM_POS, WM_DEFAULTS } from '../src/pdftools/pdfTab.js';
 import {
@@ -366,6 +366,29 @@ const b = await blankPdf(3, 'B');
   let threw = false;
   try { await applyWatermark(new Uint8Array(), watermarkDefaults()); } catch { threw = true; }
   check('wm: empty bytes refused', threw);
+}
+
+{
+  // Optimize PDF structure: only smaller outputs are offered.
+  check('optimize: tool is listed in the PDF rail', PDF_TOOLS.some((t) => t.id === 'optimize'));
+
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < 30; i++) {
+    const p = doc.addPage([400, 400]);
+    p.drawText(`Optimize test page ${i + 1}`, { x: 40, y: 200, size: 14 });
+  }
+  const loose = await doc.save({ useObjectStreams: false });
+  const opt = await optimizePdf(loose);
+  check('optimize: reports source and output sizes', opt.originalBytes === loose.length && opt.optimizedBytes === opt.bytes.length && opt.saved === Math.max(0, loose.length - opt.bytes.length));
+  check('optimize: shrinks uncompressed object tables', opt.smaller && opt.bytes.length < loose.length, `${loose.length} -> ${opt.bytes.length}`);
+  check('optimize: page count preserved', (await pdfPageCount(opt.bytes)) === 30);
+  const twice = await optimizePdf(opt.bytes);
+  check('optimize: already-optimized file not offered again', twice.smaller === false && twice.saved === 0, `${opt.bytes.length} -> ${twice.optimizedBytes}`);
+  check('optimize: still returns readable bytes when not smaller', (await pdfPageCount(twice.bytes)) === 30);
+
+  let threw = false;
+  try { await optimizePdf(new Uint8Array()); } catch { threw = true; }
+  check('optimize: empty input rejected', threw);
 }
 
 console.log(`${pass} checks passed, ${fails.length} failed`);

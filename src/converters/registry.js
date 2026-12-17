@@ -30,7 +30,11 @@ export const FORMAT_REGISTRY = {
   png:  { category: 'image', mimeType: 'image/png',  outputs: ['jpg', 'jpeg', 'webp'], qualityAdjustable: false },
   jpg:  { category: 'image', mimeType: 'image/jpeg', outputs: ['png', 'webp'], qualityAdjustable: true },
   jpeg: { category: 'image', mimeType: 'image/jpeg', outputs: ['png', 'webp'], qualityAdjustable: true },
+  jfif: { category: 'image', mimeType: 'image/jpeg', outputs: ['png', 'webp'], qualityAdjustable: true },
   webp: { category: 'image', mimeType: 'image/webp', outputs: ['png', 'jpg', 'jpeg'], qualityAdjustable: true },
+  avif: { category: 'image', mimeType: 'image/avif', outputs: ['jpg', 'jpeg', 'png', 'webp'], qualityAdjustable: true },
+  heic: { category: 'image', mimeType: 'image/heic', outputs: ['jpg', 'jpeg', 'png', 'webp'], qualityAdjustable: true },
+  heif: { category: 'image', mimeType: 'image/heif', outputs: ['jpg', 'jpeg', 'png', 'webp'], qualityAdjustable: true },
   bmp:  { category: 'image', mimeType: 'image/bmp',  outputs: ['png', 'jpg', 'jpeg', 'webp'], qualityAdjustable: false },
   gif:  { category: 'image', mimeType: 'image/gif',  outputs: ['png', 'jpg', 'jpeg', 'webp'], qualityAdjustable: false },
   svg:  { category: 'image', mimeType: 'image/svg+xml', outputs: ['png', 'jpg', 'jpeg', 'webp'], qualityAdjustable: false },
@@ -132,6 +136,6 @@ export function formatFileSize(bytes) {
  * option on Android) plus the document extensions.
  */
 export function getSupportedAccept() {
-  return 'image/*,audio/*,video/*,.csv,.json,.yaml,.yml,.xml,.md,.txt';
+  return 'image/*,audio/*,video/*,.heic,.heif,.avif,.jfif,.csv,.json,.yaml,.yml,.xml,.md,.txt';
 }
 

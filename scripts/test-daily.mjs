@@ -12,11 +12,18 @@ import {
   distanceKm, nearestZone, mapPoint, lonLatFromMap, subsolarPoint, nightPath,
   clampMapView, zoomMapView, panMapView,
   wmoText, geoUrl, forecastUrl, createCalc,
-  evalExpression, formatCalcNumber, parseStatsInput, statsSummary, linearRegression,
+  evalExpression, formatCalcNumber, parseStatsInput, statsSummary, linearRegression, everydaySummary,
   ALARM_DAY_LABELS, parseAlarmTime, alarmDaySummary, nextAlarmAt, alarmDueKey,
   CURRENCIES, ratesUrl, getRatesCached, convertMoney,
   RATE_SOURCES, normalizeRates, rateSourceLabel,
 } from '../src/daily/daily.js';
+import {
+  WORD_LENGTH, MAX_GUESSES, normalizeGuess, buildWordSet, scoreGuess, isWinningScore,
+  mergeKeyStates, letterStatesFromGuesses, gameStatus, dayKeyOf, dayNumberFromKey,
+  dailyWordIndex, pickPuzzleAnswer, emptyStats, sanitizeStats, updateStats,
+  buildShareText, hintPosition, hintMask, KEY_ROWS,
+} from '../src/daily/wordGame.js';
+import { WORD_GAME_WORDS, ANSWER_WORDS } from '../src/daily/wordData.js';
 
 let pass = 0;
 const fails = [];
@@ -380,6 +387,122 @@ function check(name, cond, extra = '') {
   check('alarm: wrong weekday not due', alarmDueKey({ ...live, days: [1] }, at730) === null);
   check('alarm: matching weekday due', alarmDueKey({ ...live, days: [5] }, at730) === '2026-12-11-07:30');
   check('alarm: invalid time never due', alarmDueKey({ ...live, time: '25:00' }, at730) === null);
+}
+
+{
+  // Everyday calculators: percentage, age, discount, tip, tax, BMI, loan, rent.
+  const p = (v) => everydaySummary('percentage', v);
+  check('everyday: percent of', p({ mode: 'of', a: 20, b: 75 }).primary === '15', JSON.stringify(p({ mode: 'of', a: 20, b: 75 })));
+  check('everyday: is what percent', p({ mode: 'is', a: 25, b: 200 }).primary === '12.5%');
+  check('everyday: percent change up', p({ mode: 'change', a: 80, b: 100 }).primary === '+25%');
+  check('everyday: percent change down', p({ mode: 'change', a: 100, b: 80 }).primary === '-20%');
+  check('everyday: percent divide by zero rejected', p({ mode: 'is', a: 5, b: 0 }).ok === false);
+  check('everyday: percent change from zero rejected', p({ mode: 'change', a: 0, b: 5 }).ok === false);
+
+  const age = everydaySummary('age', { dob: '2000-01-31', asOf: '2026-03-01' });
+  check('everyday: age clamps month ends', age.ok && age.primary === '26 years, 1 month, 1 day', JSON.stringify(age));
+  const leap = everydaySummary('age', { dob: '2000-02-29', asOf: '2026-02-28' });
+  check('everyday: leap-day birthday by end of February', leap.ok && leap.primary === '26 years, 0 months, 0 days', JSON.stringify(leap));
+  check('everyday: age rejects impossible date', everydaySummary('age', { dob: '2026-02-31', asOf: '2026-03-01' }).ok === false);
+  check('everyday: age rejects reversed dates', everydaySummary('age', { dob: '2026-03-02', asOf: '2026-03-01' }).ok === false);
+  check('everyday: age total days', age.rows.find((r) => r.label === 'Total days').value === '9,526');
+
+  const disc = everydaySummary('discount', { price: 100, pct: 20 });
+  check('everyday: discount final and saved', disc.ok && disc.primary === '80.00' && disc.rows[0].value === '20.00', JSON.stringify(disc));
+  check('everyday: discount >100% rejected', everydaySummary('discount', { price: 100, pct: 120 }).ok === false);
+
+  const tip = everydaySummary('tip', { bill: 50, pct: 15, people: 2 });
+  check('everyday: tip split', tip.ok && tip.primary === '28.75' && tip.rows[1].value === '57.50', JSON.stringify(tip));
+  check('everyday: tip zero people rejected', everydaySummary('tip', { bill: 50, pct: 15, people: 0 }).ok === false);
+  const tbt = everydaySummary('tipbeforetax', { subtotal: 100, taxPct: 8, tipPct: 15, people: 2 });
+  check('everyday: tip before tax uses subtotal', tbt.ok && tbt.rows[0].value === '15.00' && tbt.rows[2].value === '123.00' && tbt.primary === '61.50', JSON.stringify(tbt));
+
+  const bmi = everydaySummary('bmi', { units: 'metric', weight: 70, height: 175 });
+  check('everyday: BMI metric', bmi.ok && bmi.primary === '22.9' && bmi.rows[0].value === 'Healthy range', JSON.stringify(bmi));
+  const bmiImp = everydaySummary('bmi', { units: 'imperial', weight: 154, height: 69 });
+  check('everyday: BMI imperial', bmiImp.ok && bmiImp.primary === '22.7', JSON.stringify(bmiImp));
+  check('everyday: BMI zero height rejected', everydaySummary('bmi', { units: 'metric', weight: 70, height: 0 }).ok === false);
+
+  const loan = everydaySummary('loan', { principal: 10000, rate: 5, years: 5 });
+  check('everyday: loan payment and interest', loan.ok && loan.primary === '188.71' && loan.rows[2].value === '1,322.74', JSON.stringify(loan));
+  const zeroLoan = everydaySummary('loan', { principal: 1200, rate: 0, years: 1 });
+  check('everyday: zero-interest loan', zeroLoan.ok && zeroLoan.primary === '100.00' && zeroLoan.rows[2].value === '0.00', JSON.stringify(zeroLoan));
+  check('everyday: loan negative rate rejected', everydaySummary('loan', { principal: 100, rate: -1, years: 1 }).ok === false);
+
+  const rent = everydaySummary('rent', { rent: 1500, used: 10, period: 30 });
+  check('everyday: prorated rent 30-day', rent.ok && rent.primary === '500.00' && rent.rows[0].value === '50.00', JSON.stringify(rent));
+  const rent31 = everydaySummary('rent', { rent: 1550, used: 10, period: 31 });
+  check('everyday: prorated rent calendar month', rent31.ok && rent31.primary === '500.00', JSON.stringify(rent31));
+  check('everyday: rent days over period rejected', everydaySummary('rent', { rent: 1500, used: 31, period: 30 }).ok === false);
+  check('everyday: blank input rejected', everydaySummary('tip', { bill: '', pct: 10, people: 1 }).ok === false);
+}
+
+{
+  // Word game pure logic + bundled word lists.
+  check('word: constants', WORD_LENGTH === 5 && MAX_GUESSES === 6 && KEY_ROWS.length === 3);
+  check('word: normalizeGuess strips junk and caps length', normalizeGuess(' Cranes!! ').slice(0, 5) === 'crane' && normalizeGuess('abcdefg') === 'abcde' && normalizeGuess(null) === '');
+  check('word: guess set parsing', (() => { const s = buildWordSet('crane\n slate\twrong! CRANE abc'); return s.size === 2 && s.has('crane') && s.has('slate'); })());
+
+  check('word: all green win', isWinningScore(scoreGuess('crane', 'crane')));
+  const apple = scoreGuess('apple', 'ample');
+  check('word: duplicate p green then absent', JSON.stringify(apple) === JSON.stringify(['correct', 'absent', 'correct', 'correct', 'correct']), JSON.stringify(apple));
+  const geese = scoreGuess('geese', 'eerie');
+  check('word: greens claimed before yellows', JSON.stringify(geese) === JSON.stringify(['absent', 'correct', 'present', 'absent', 'correct']), JSON.stringify(geese));
+  const babes = scoreGuess('babes', 'abbey');
+  check('word: repeated letter yellow + green', JSON.stringify(babes) === JSON.stringify(['present', 'present', 'correct', 'correct', 'absent']), JSON.stringify(babes));
+  check('word: bad lengths score absent', scoreGuess('abc', 'abcde').every((s) => s === 'absent') && scoreGuess('crane', 'cran').every((s) => s === 'absent'));
+
+  let keys = mergeKeyStates({ e: 'absent', a: 'present' }, 'geese', geese);
+  check('word: keyboard state upgrades only upward', keys.e === 'correct' && keys.a === 'present' && keys.g === 'absent' && keys.s === 'absent', JSON.stringify(keys));
+  const kept = mergeKeyStates({ a: 'correct', b: 'absent' }, 'apple', ['absent', 'absent', 'present', 'correct', 'absent']);
+  check('word: keyboard state keeps stronger old state', kept.a === 'correct' && kept.b === 'absent' && kept.p === 'present' && kept.l === 'correct', JSON.stringify(kept));
+  const fullKeys = letterStatesFromGuesses(['crane', 'apple'], 'ample');
+  check('word: letter states across guesses', fullKeys.a === 'correct' && fullKeys.p === 'correct' && fullKeys.r === 'absent', JSON.stringify(fullKeys));
+
+  check('word: status playing', gameStatus([], 'crane') === 'playing' && gameStatus(['abcde'], 'crane') === 'playing');
+  check('word: status won', gameStatus(['crane'], 'crane') === 'won');
+  check('word: status lost after 6', gameStatus(['abide', 'abide', 'abide', 'abide', 'abide', 'abide'], 'crane') === 'lost');
+  check('word: day key uses UTC', dayKeyOf(new Date(Date.UTC(2026, 11, 17, 23, 59))) === '2026-12-17');
+  check('word: day number parsing', dayNumberFromKey('1970-01-01') === 0 && dayNumberFromKey('2026-12-17') === dayNumberFromKey('2026-12-17') && dayNumberFromKey('1970-01-02') === 1);
+  check('word: invalid day keys rejected', dayNumberFromKey('2026-02-31') === null && dayNumberFromKey('nope') === null && dayNumberFromKey('2026-13-01') === null);
+
+  const i1 = dailyWordIndex('2026-12-17', 606), i2 = dailyWordIndex('2026-12-17', 606);
+  check('word: daily index deterministic and bounded', i1 === i2 && i1 >= 0 && i1 < 606);
+  const keysSet = new Set(); for (let d = 1; d <= 60; d++) keysSet.add(dailyWordIndex(`2026-01-${String(d).padStart(2, '0')}`, 606));
+  check('word: daily index varies across days', keysSet.size >= 25, String(keysSet.size));
+
+  const list = ['crane', 'slate', 'apple', 'zebra'];
+  check('word: daily answer follows index', pickPuzzleAnswer({ mode: 'daily', dayKey: '2026-12-17', answers: list }) === list[dailyWordIndex('2026-12-17', list.length)]);
+  check('word: unlimited avoids repeating previous', pickPuzzleAnswer({ mode: 'unlimited', answers: list, previous: 'crane', rng: () => 0 }) === 'slate');
+  check('word: unlimited rng upper edge safe', pickPuzzleAnswer({ mode: 'unlimited', answers: list, rng: () => 1 }) === 'zebra');
+  check('word: empty answer pool is safe', pickPuzzleAnswer({ mode: 'daily', dayKey: '2026-12-17', answers: [] }) === '');
+
+  let stats = emptyStats();
+  stats = updateStats(stats, { won: true, guessCount: 3 });
+  stats = updateStats(stats, { won: true, guessCount: 5 });
+  check('word: stats wins and streak', stats.played === 2 && stats.wins === 2 && stats.currentStreak === 2 && stats.maxStreak === 2 && stats.distribution[3] === 1 && stats.distribution[5] === 1, JSON.stringify(stats));
+  stats = updateStats(stats, { won: false, guessCount: 6 });
+  check('word: stats loss resets streak', stats.played === 3 && stats.wins === 2 && stats.currentStreak === 0 && stats.maxStreak === 2);
+  stats = updateStats(stats, { won: true, guessCount: 1 });
+  check('word: stats streak rebuilds below max', stats.currentStreak === 1 && stats.maxStreak === 2 && stats.distribution[1] === 1);
+  check('word: stats sanitize junk', (() => { const s = sanitizeStats({ played: 3, wins: 9, currentStreak: -2, maxStreak: 'x', distribution: { 2: 2, 9: 5 } }); return s.played === 3 && s.wins === 3 && s.currentStreak === 0 && s.maxStreak === 0 && s.distribution[2] === 2 && s.distribution[6] === 0; })(), JSON.stringify(sanitizeStats({ played: 3, wins: 9, currentStreak: -2, maxStreak: 'x', distribution: { 2: 2, 9: 5 } })));
+
+  check('word: hint picks first unrevealed position', hintPosition('crane', []) === 0 && hintPosition('crane', ['crane']) === null);
+  check('word: hint skips green positions', hintPosition('crane', ['catty']) === 1, String(hintPosition('crane', ['catty'])));
+  check('word: hint mask', hintMask('crane', 1) === '_ R _ _ _');
+
+  const share = buildShareText({ dayKey: '2026-12-17', guesses: ['crane', 'slate'], answer: 'slate' });
+  check('word: share text header + rows', share.split('\n').length === 3 && share.split('\n')[0].includes('2026-12-17') && share.split('\n')[0].includes('2/6'));
+  check('word: share text leaks no letters', !/[a-zA-Z]/.test(share.split('\n').slice(1).join('')) && share.includes('🟩') && share.includes('🟨') === false);
+  const shareLost = buildShareText({ guesses: ['crane'], answer: 'slate', hint: true });
+  check('word: share text lost + hint', shareLost.split('\n')[0].includes('Practice') && shareLost.split('\n')[0].includes('X/6') && shareLost.split('\n')[0].includes('hint'));
+
+  const dict = buildWordSet(WORD_GAME_WORDS);
+  const answers = ANSWER_WORDS.split(/\s+/).filter(Boolean);
+  check('word: bundled dictionary size', dict.size > 15000 && dict.size < 17000, String(dict.size));
+  check('word: answer pool size', answers.length > 500 && new Set(answers).size === answers.length, String(answers.length));
+  check('word: every answer is a valid guess', answers.every((w) => dict.has(w)));
+  check('word: every answer is clean 5 letters', answers.every((w) => /^[a-z]{5}$/.test(w)));
 }
 
 console.log(`${pass} checks passed, ${fails.length} failed`);

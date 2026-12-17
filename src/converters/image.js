@@ -4,6 +4,7 @@
  */
 
 import { OUTPUT_MIME_TYPES } from './registry.js';
+import { loadImageForCanvas } from '../utils/imageDecode.js';
 
 /**
  * Convert an image file to a target format using Canvas API
@@ -18,24 +19,17 @@ export async function convertImage(file, outputExt, options = {}) {
   const { quality = 0.9, maxDimension = 0, onProgress = () => {} } = options;
 
   onProgress(10, 'Reading image...');
-
-  // Read the file as a data URL
-  const dataUrl = await readFileAsDataURL(file);
   onProgress(30, 'Decoding image...');
 
-  // Load image into an Image element
-  const img = await loadImage(dataUrl);
+  // Native decode for standard formats; HEIC/HEIF falls back to the lazy
+  // heic2any decoder. maxDimension is applied while drawing the source copy.
+  const source = await loadImageForCanvas(file, { maxDimension });
   onProgress(60, 'Converting format...');
 
   // Draw onto canvas and export
   const canvas = document.createElement('canvas');
-  let drawW = img.naturalWidth || img.width;
-  let drawH = img.naturalHeight || img.height;
-  if (drawW && drawH && maxDimension > 0) {
-    const scale = Math.min(1, maxDimension / Math.max(drawW, drawH));
-    drawW = Math.max(1, Math.round(drawW * scale));
-    drawH = Math.max(1, Math.round(drawH * scale));
-  }
+  const drawW = source.width;
+  const drawH = source.height;
   canvas.width = drawW;
   canvas.height = drawH;
 
@@ -47,7 +41,7 @@ export async function convertImage(file, outputExt, options = {}) {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(source.canvas, 0, 0);
   onProgress(80, 'Encoding output...');
 
   // Get output MIME type
@@ -58,32 +52,6 @@ export async function convertImage(file, outputExt, options = {}) {
   onProgress(100, 'Done!');
 
   return blob;
-}
-
-/**
- * Read a File as a data URL
- */
-function readFileAsDataURL(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(file);
-  });
-}
-
-/**
- * Load an image from a data URL
- */
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('Failed to decode image. The format may not be supported by your browser.'));
-    // For SVG and cross-origin images
-    img.crossOrigin = 'anonymous';
-    img.src = src;
-  });
 }
 
 /**
