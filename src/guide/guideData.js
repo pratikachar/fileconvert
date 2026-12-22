@@ -151,6 +151,7 @@ export const GUIDE = Object.freeze([
       'Convert between MP3, WAV, OGG and more.',
       'Normalise volume, change speed, or merge several files.',
       'Extract the audio track from a video.',
+      'Clear all loaded files or results in one tap (click twice to confirm).',
     ],
     howto: [
       'Add one or more audio/video files.',

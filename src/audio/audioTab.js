@@ -309,7 +309,8 @@ export function setupAudioTab() {
   }
 
   $('audio-run').addEventListener('click', runTool);
-  $('audio-clear-results').addEventListener('click', clearResults);
+  $('audio-clear-results').addEventListener('click', () => armDelete('results-all'));
+  $('audio-clear-files').addEventListener('click', () => armDelete('files-all'));
   $('audio-cancel').addEventListener('click', cancelAudioRun);
   // Results: tick files, then download the ticked set as one ZIP (or all).
   $('audio-select-all').addEventListener('change', () => {
@@ -326,7 +327,7 @@ export function setupAudioTab() {
   // Tapping anywhere else cancels an armed delete.
   document.addEventListener('pointerdown', (e) => {
     if (!state.confirm.kind) return;
-    if (e.target.closest('.af-del, [data-act="remove"], [data-mv="rm"]')) return;
+    if (e.target.closest('.af-del, [data-act="remove"], [data-mv="rm"], #audio-clear-results, #audio-clear-files')) return;
     cancelArmedDelete();
   });
 
@@ -584,12 +585,14 @@ function addFiles(list) {
  * Two-step delete shared by loaded files, the merge list and the results list:
  * first click arms the button, second click removes. Disarms after 5s.
  */
-function armDelete(kind, id) {
+function armDelete(kind, id = null) {
   if (state.confirm.kind === kind && state.confirm.id === id) {
     clearTimeout(state.confirmTimer);
     state.confirm = { kind: null, id: null };
     if (kind === 'file') removeFile(id);
-    else removeResult(id);
+    else if (kind === 'result') removeResult(id);
+    else if (kind === 'files-all') clearFiles();
+    else if (kind === 'results-all') clearResults();
     return;
   }
   clearTimeout(state.confirmTimer);
@@ -612,7 +615,28 @@ function cancelArmedDelete() {
 function renderConfirmTargets() {
   renderFileList();
   renderResults();
+  updateClearButtons();
   if (state.tool === 'merge') renderPanel();
+}
+
+/** Keep the two "Clear all" buttons armed/label/disabled state in sync. */
+function updateClearButtons() {
+  const filesBtn = $('audio-clear-files');
+  if (filesBtn) {
+    const armed = state.confirm.kind === 'files-all';
+    filesBtn.classList.toggle('armed', armed);
+    filesBtn.textContent = armed ? '✓ Confirm clear all' : 'Clear all';
+    filesBtn.disabled = !state.files.length;
+    filesBtn.title = armed ? 'Click again to remove every loaded file' : 'Remove all loaded files';
+  }
+  const resultsBtn = $('audio-clear-results');
+  if (resultsBtn) {
+    const armed = state.confirm.kind === 'results-all';
+    resultsBtn.classList.toggle('armed', armed);
+    resultsBtn.textContent = armed ? '✓ Confirm clear all' : 'Clear all';
+    resultsBtn.disabled = !state.results.length;
+    resultsBtn.title = armed ? 'Click again to remove every result' : 'Remove all results';
+  }
 }
 
 function removeFile(id) {
@@ -640,6 +664,21 @@ function removeFile(id) {
   renderPanel();
 }
 
+/** Remove every loaded file at once and return to the upload screen. */
+function clearFiles() {
+  clearTimeout(state.confirmTimer);
+  state.confirm = { kind: null, id: null };
+  stopPlayback();
+  for (const f of state.files) URL.revokeObjectURL(f.url);
+  state.files = [];
+  state.activeId = null;
+  state.sel = { start: 0, end: 0 };
+  $('audio-workspace').classList.add('hidden');
+  $('audio-upload-zone').style.display = '';
+  renderFileList();
+  renderTools();
+}
+
 function removeResult(id) {
   const idx = state.results.findIndex((r) => r.id === id);
   if (idx === -1) return;
@@ -656,6 +695,7 @@ function removeResult(id) {
 function renderFileList() {
   const list = $('audio-file-list');
   $('audio-file-count').textContent = String(state.files.length);
+  updateClearButtons();
   if (!state.files.length) {
     list.innerHTML = '<p class="audio-empty-note">No files loaded - drop them here or tap "+ Add files".</p>';
     return;
@@ -2443,6 +2483,7 @@ function addResult(name, bytes, mime, meta = {}) {
 function renderResults() {
   const wrap = $('audio-results');
   if (!wrap) return;
+  updateClearButtons();
   if (!state.results.length) {
     wrap.innerHTML = '<p class="audio-empty-note">No results yet - pick a tool and press Process.</p>';
     updateZipBar();

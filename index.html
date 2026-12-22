@@ -952,11 +952,14 @@
             <div class="controls-card">
               <div class="audio-head-row">
                 <h3 class="controls-title">🎧 Loaded Files <span id="audio-file-count" class="tag tag-input">0</span></h3>
-                <button id="audio-add-more" class="btn-secondary btn-mini">+ Add files</button>
+                <div class="audio-results-actions">
+                  <button id="audio-add-more" class="btn-secondary btn-mini" type="button">+ Add files</button>
+                  <button id="audio-clear-files" class="btn-secondary btn-mini" type="button">Clear all</button>
+                </div>
               </div>
               <div id="audio-file-list" class="audio-file-list"></div>
               <p id="audio-active-meta" class="field-hint"></p>
-              <p class="field-hint">Tip: drop more files anywhere in this panel to add them (up to 20). ✕ removes a file — click twice to confirm.</p>
+              <p class="field-hint">Tip: drop more files anywhere in this panel to add them (up to 20). ✕ removes a file — click twice to confirm. Clear all empties the list (click twice).</p>
             </div>
 
             <div class="controls-card">
@@ -1210,7 +1213,7 @@
                 <div class="lipsync-audio-actions">
                   <button type="button" id="lipsync-upload-audio" class="btn-secondary btn-mini">⬆ Upload audio</button>
                   <span id="lipsync-audio-note" class="field-hint"></span>
-                  <input type="file" id="lipsync-audio-input" class="file-input" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm" />
+                  <input type="file" id="lipsync-audio-input" class="editor-file-hidden" aria-hidden="true" tabindex="-1" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm" />
                 </div>
                 <p class="field-hint">Use any clip from Voice mode, or upload a WAV/MP3/M4A recording.</p>
               </div>

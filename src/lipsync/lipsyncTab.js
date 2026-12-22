@@ -789,7 +789,11 @@ function bindPhotoDrop() {
   const zone = $('lipsync-drop');
   const input = $('lipsync-photo-input');
   if (!zone || !input) return;
-  zone.addEventListener('click', () => input.click());
+  zone.addEventListener('click', (e) => {
+    // The overlay input handles its own tap; avoid opening the chooser twice.
+    if (e.target.closest('input')) return;
+    input.click();
+  });
   zone.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();

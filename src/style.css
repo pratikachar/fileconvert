@@ -3569,6 +3569,13 @@ html {
   font-weight: 700;
 }
 
+.audio-results-actions .btn-mini.armed {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+  font-weight: 700;
+}
+
 .audio-progress-row {
   display: flex;
   align-items: center;
@@ -5091,9 +5098,6 @@ html {
 }
 .studio-drop-icon {
   font-size: 1.6rem;
-}
-.editor-file-hidden {
-  display: none;
 }
 .studio-queue {
   display: flex;
