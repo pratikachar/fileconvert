@@ -1021,8 +1021,16 @@
                   <button id="audio-clear-results" class="btn-secondary btn-mini">Clear all</button>
                 </div>
               </div>
+              <div id="audio-result-preview" class="audio-result-preview hidden">
+                <div class="audio-result-preview-head">
+                  <span id="audio-result-preview-name" class="audio-result-preview-name"></span>
+                  <button type="button" id="audio-result-preview-close" class="btn-secondary btn-mini">✕ Close preview</button>
+                </div>
+                <video id="audio-result-video" class="audio-video-preview hidden" controls playsinline preload="metadata"></video>
+                <img id="audio-result-image" class="audio-result-image hidden" alt="" />
+              </div>
               <div id="audio-results" class="audio-results"></div>
-              <p class="field-hint">Every tool adds a new file here - your original is never modified.</p>
+              <p class="field-hint">Every tool adds a new file here - your original is never modified. Tap ▶ on a video or image result to preview it right here.</p>
             </div>
           </div>
         </main>
@@ -1201,8 +1209,9 @@
                 <button type="button" id="lipsync-clear-photo" class="btn-secondary btn-mini hidden">✕ Remove</button>
               </div>
               <p class="field-hint">
-                A clear, front-facing photo works best. A square-ish crop around the face is selected automatically and
-                shown above. Photos are processed locally and never uploaded.
+                A clear, front-facing, well-lit photo works best. A square-ish crop around the face is selected
+                automatically and shown above. Neural mode keeps your original eyes and hair sharp while blending only
+                the mouth and jaw. Photos are processed locally and never uploaded.
               </p>
             </div>
 
@@ -1269,14 +1278,22 @@
 
             <div class="controls-card lipsync-result-card hidden" id="lipsync-result-card">
               <div class="audio-head-row">
-                <h3 class="controls-title">✅ Your video</h3>
+                <h3 class="controls-title">✅ Your videos <span id="lipsync-result-count" class="tag tag-input">0</span></h3>
+                <div class="audio-results-actions">
+                  <button type="button" id="lipsync-download-all" class="btn-secondary btn-mini" title="Download every generated video as one ZIP">⬇ Download all</button>
+                  <button type="button" id="lipsync-clear-results" class="btn-secondary btn-mini" title="Remove every generated video">Clear all</button>
+                </div>
+              </div>
+              <video id="lipsync-video" class="lipsync-video" controls playsinline preload="metadata"></video>
+              <div class="lipsync-active-meta">
+                <span id="lipsync-result-name" class="lipsync-active-name"></span>
                 <span id="lipsync-result-meta" class="tag tag-input"></span>
               </div>
-              <video id="lipsync-video" class="lipsync-video" controls playsinline></video>
               <div class="tts-run-row">
                 <button type="button" id="lipsync-download" class="btn-primary">⬇ Download MP4</button>
               </div>
-              <p class="field-hint">MP4 (H.264 + AAC) plays in every browser, editor and social app. Nothing was uploaded.</p>
+              <div id="lipsync-result-list" class="audio-results lipsync-result-list"></div>
+              <p class="field-hint">Every generation adds a new video here - click one to load it in the preview. MP4 (H.264 + AAC) plays in every browser, editor and social app. Nothing was uploaded.</p>
             </div>
 
             <div class="controls-card lipsync-model-card">

@@ -127,10 +127,11 @@ export function predictionToImageData(pred, { bgr = true, size = FACE_SIZE, targ
 
 /**
  * Feather + vertical blend weights for pasting the prediction back.
- * The top of the crop keeps some of the original forehead/hair so a small
- * colour shift from the 96px model does not become a visible rectangle.
+ * Wav2Lip's 96px output is crisp enough for the mouth/jaw but would blur the
+ * whole face if pasted everywhere, so the upper face (eyes, brows, forehead,
+ * hair) stays 100% original and the blend only ramps in over the lower face.
  */
-export function pasteWeights(width, height, { feather = 0.07, topWeight = 0.74 } = {}) {
+export function pasteWeights(width, height, { feather = 0.08, topFadeStart = 0.42, topFadeEnd = 0.62 } = {}) {
   const out = new Float32Array(width * height);
   const fx = Math.max(1, width * feather);
   const fy = Math.max(1, height * feather);
@@ -138,15 +139,49 @@ export function pasteWeights(width, height, { feather = 0.07, topWeight = 0.74 }
     const v = t < 0 ? 0 : t > 1 ? 1 : t;
     return v * v * (3 - 2 * v);
   };
+  const span = Math.max(1e-6, topFadeEnd - topFadeStart);
   for (let y = 0; y < height; y++) {
     const ey = smooth(Math.min(y + 1, height - y) / fy);
-    const vertical = topWeight + (1 - topWeight) * smooth((y / height - 0.1) / 0.32);
+    const frac = height > 1 ? y / (height - 1) : 1;
+    const lower = smooth((frac - topFadeStart) / span);
+    const wy = ey * lower;
     for (let x = 0; x < width; x++) {
       const ex = smooth(Math.min(x + 1, width - x) / fx);
-      out[y * width + x] = ex * ey * vertical;
+      out[y * width + x] = ex * wy;
     }
   }
   return out;
+}
+
+/**
+ * Light unsharp mask on RGBA pixels in place (alpha untouched). Restores some
+ * crispness to the upscaled 96px prediction without hard halos.
+ */
+export function unsharpRgba(data, width, height, amount = 0.45) {
+  if (!(amount > 0) || width < 3 || height < 3) return data;
+  const src = new Uint8ClampedArray(data);
+  const at = (x, y, c) => src[(y * width + x) * 4 + c];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const p = (y * width + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const center = at(x, y, c);
+        const blur =
+          (at(x - 1, y - 1, c) +
+            at(x, y - 1, c) +
+            at(x + 1, y - 1, c) +
+            at(x - 1, y, c) +
+            center +
+            at(x + 1, y, c) +
+            at(x - 1, y + 1, c) +
+            at(x, y + 1, c) +
+            at(x + 1, y + 1, c)) /
+          9;
+        data[p + c] = Math.max(0, Math.min(255, Math.round(center + amount * (center - blur))));
+      }
+    }
+  }
+  return data;
 }
 
 /** In-place feathered blend of `src` into `dst` (both RGBA). */
@@ -225,6 +260,8 @@ export async function loadPhotoCanvas(file, { maxSide = 1280 } = {}) {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, 0, 0, width, height);
   if (bitmap.close) bitmap.close();
   return canvas;
@@ -285,7 +322,7 @@ function scratchScaled(w, h) {
  * Scale the 96px prediction into the crop rectangle and blend it back with
  * feathered edges. Scratch canvases are reused across frames.
  */
-export function pastePrediction(frameCtx, pred, box, { bgr = true, size = FACE_SIZE } = {}) {
+export function pastePrediction(frameCtx, pred, box, { bgr = true, size = FACE_SIZE, sharpen = 0.45 } = {}) {
   const w = Math.max(1, Math.round(box.w));
   const h = Math.max(1, Math.round(box.h));
   const x = Math.max(0, Math.min(frameCtx.canvas.width - w, Math.round(box.x)));
@@ -300,6 +337,7 @@ export function pastePrediction(frameCtx, pred, box, { bgr = true, size = FACE_S
   scaled.ctx.imageSmoothingQuality = 'high';
   scaled.ctx.drawImage(scratch.canvas, 0, 0, w, h);
   const src = scaled.ctx.getImageData(0, 0, w, h);
+  unsharpRgba(src.data, w, h, sharpen);
 
   const dst = frameCtx.getImageData(x, y, w, h);
   blendImageData(dst.data, src.data, weightsFor(w, h));

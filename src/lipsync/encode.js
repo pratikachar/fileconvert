@@ -10,7 +10,7 @@ import { runFFmpeg, fsName } from '../converters/media.js';
 import { encodeWav } from '../tts/text.js';
 
 /** Pure FFmpeg argv builder (unit-tested in Node). */
-export function buildTalkingVideoArgs({ framePattern, audioName, outName, fps = 25, crf = 20, preset = 'fast' }) {
+export function buildTalkingVideoArgs({ framePattern, audioName, outName, fps = 25, crf = 18, preset = 'fast' }) {
   return [
     '-framerate', String(fps),
     '-i', framePattern,

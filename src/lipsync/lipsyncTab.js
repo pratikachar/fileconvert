@@ -12,7 +12,9 @@
 
 import { formatBytes } from '../audio/waveform.js';
 import { escapeHtml } from '../tts/text.js';
+import JSZip from 'jszip';
 import { WAV2LIP_AUDIO, resampleLinear } from './mel.js';
+import { createResultStore, resultMetaText, uniqueZipNames } from './results.js';
 import {
   faceBoxFromLandmarks,
   pickLargestFace,
@@ -41,6 +43,7 @@ const LICENSE_KEY = 'fileforge-lipsync-license-v1';
 const MAX_NEURAL_SECONDS = 10;
 const MAX_PUPPET_SECONDS = 30;
 const MAX_PHOTO_SIDE = 1280;
+const CONFIRM_TIMEOUT = 5000;
 
 const state = {
   mode: 'voice',
@@ -60,13 +63,16 @@ const state = {
   frames: [],
   pcm: null,
   frameSize: { w: 0, h: 0 },
-  videoUrl: null,
-  videoBlob: null,
   abort: null,
   startedAt: 0,
   eta: '',
   rendered: 0,
+  resultConfirm: { kind: null, id: null },
+  resultTimer: null,
 };
+
+/** Generated videos for this session (preview list, download all, clear all). */
+const resultStore = createResultStore();
 
 let getClips = () => [];
 let toastTimer = null;
@@ -257,13 +263,11 @@ function clearPhoto() {
   $('lipsync-replace') && $('lipsync-replace').classList.add('hidden');
   $('lipsync-clear-photo') && $('lipsync-clear-photo').classList.add('hidden');
   $('lipsync-photo-empty') && $('lipsync-photo-empty').classList.remove('hidden');
-  resetResult();
   updateGenerateState();
 }
 
 async function setPhotoFile(file) {
   if (!file) return;
-  resetResult();
   setStatus('Looking for a face…');
   try {
     const canvas = await loadPhotoCanvas(file, { maxSide: MAX_PHOTO_SIDE });
@@ -489,7 +493,7 @@ async function processFrame(pred, index) {
   const ctx = frameCanvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(photo.canvas, 0, 0);
   pastePrediction(ctx, pred, photo.box);
-  const jpeg = await canvasToJpeg(frameCanvas, 0.9);
+  const jpeg = await canvasToJpeg(frameCanvas, 0.95);
   state.frames[index] = jpeg;
   state.rendered += 1;
   const total = state.pending ? state.pending.total : 0;
@@ -507,17 +511,143 @@ async function processFrame(pred, index) {
 // Generation
 // ---------------------------------------------------------------------------
 
-function resetResult() {
-  if (state.videoUrl) URL.revokeObjectURL(state.videoUrl);
-  state.videoUrl = null;
-  state.videoBlob = null;
-  const card = $('lipsync-result-card');
-  if (card) card.classList.add('hidden');
-  const video = $('lipsync-video');
-  if (video) {
-    video.removeAttribute('src');
-    video.load();
+function cancelResultConfirm() {
+  if (state.resultTimer) clearTimeout(state.resultTimer);
+  state.resultTimer = null;
+  state.resultConfirm = { kind: null, id: null };
+}
+
+/** Two-step delete shared by one video and "Clear all" (same pattern as Audio). */
+function armResultDelete(kind, id = null) {
+  const armed = state.resultConfirm.kind === kind && state.resultConfirm.id === id;
+  cancelResultConfirm();
+  if (armed) {
+    if (kind === 'results-all') resultStore.clear();
+    else resultStore.remove(id);
+    renderResults();
+    return;
   }
+  state.resultConfirm = { kind, id };
+  renderResults();
+  state.resultTimer = setTimeout(() => {
+    state.resultConfirm = { kind: null, id: null };
+    state.resultTimer = null;
+    renderResults();
+  }, CONFIRM_TIMEOUT);
+}
+
+function triggerDownload(url, name) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/** Render the current result list + load the active result into the preview. */
+function renderResults() {
+  const card = $('lipsync-result-card');
+  const count = $('lipsync-result-count');
+  const list = $('lipsync-result-list');
+  const video = $('lipsync-video');
+  const nameEl = $('lipsync-result-name');
+  const meta = $('lipsync-result-meta');
+  const dlAll = $('lipsync-download-all');
+  const clearBtn = $('lipsync-clear-results');
+  if (!card) return;
+  const items = resultStore.items;
+  const active = resultStore.active();
+  if (count) count.textContent = String(items.length);
+  if (dlAll) {
+    dlAll.disabled = !items.length;
+    dlAll.textContent = items.length > 1 ? `⬇ Download all (${items.length})` : '⬇ Download all';
+  }
+  if (clearBtn) {
+    const armed = state.resultConfirm.kind === 'results-all';
+    clearBtn.classList.toggle('armed', armed);
+    clearBtn.textContent = armed ? '✓ Confirm clear all' : 'Clear all';
+    clearBtn.disabled = !items.length;
+    clearBtn.title = armed ? 'Click again to remove every generated video' : 'Remove every generated video';
+  }
+  if (!items.length) {
+    card.classList.add('hidden');
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      delete video.dataset.id;
+      try {
+        video.load();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (list) list.innerHTML = '';
+    if (nameEl) nameEl.textContent = '';
+    if (meta) meta.textContent = '';
+    return;
+  }
+
+  card.classList.remove('hidden');
+  if (active && video) {
+    if (video.dataset.id !== String(active.id)) {
+      video.pause();
+      video.src = active.url;
+      video.dataset.id = String(active.id);
+      try {
+        video.load();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (nameEl) nameEl.textContent = active.name;
+    if (meta) meta.textContent = resultMetaText(active, fmtDuration, formatBytes);
+  }
+  if (!list) return;
+  list.innerHTML = items
+    .map((r) => {
+      const isActive = active && r.id === active.id;
+      const armed = state.resultConfirm.kind === 'result' && state.resultConfirm.id === r.id;
+      const itemMeta = resultMetaText(r, fmtDuration, formatBytes);
+      return `<div class="audio-result${isActive ? ' active' : ''}${armed ? ' armed' : ''}" data-result-id="${r.id}" role="button" tabindex="0" aria-label="Preview ${escapeHtml(r.name)}">
+        <span class="af-icon">🎬</span>
+        <span class="ar-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
+        <span class="ar-meta">${itemMeta}</span>
+        <span class="ar-actions">
+          <button type="button" class="btn-primary btn-mini" data-lr-act="download" data-id="${r.id}" title="Download this video">⬇</button>
+          <button type="button" class="btn-secondary btn-mini${armed ? ' armed' : ''}" data-lr-act="remove" data-id="${r.id}" title="${armed ? 'Click again to delete this video' : 'Delete this video'}">${armed ? '✓ Delete' : '✕'}</button>
+        </span>
+      </div>`;
+    })
+    .join('');
+
+  list.querySelectorAll('.audio-result').forEach((row) => {
+    const id = parseInt(row.dataset.resultId, 10);
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      cancelResultConfirm();
+      resultStore.setActive(id);
+      renderResults();
+    });
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        cancelResultConfirm();
+        resultStore.setActive(id);
+        renderResults();
+      }
+    });
+    row.querySelectorAll('button[data-lr-act]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const act = btn.dataset.lrAct;
+        const result = resultStore.items.find((r) => r.id === id);
+        if (!result) return;
+        if (act === 'download') triggerDownload(result.url, result.name);
+        else if (act === 'remove') armResultDelete('result', id);
+      });
+    });
+  });
 }
 
 async function generateNeural(pcm, photo) {
@@ -595,7 +725,6 @@ async function generate() {
   state.abort = new AbortController();
   updateGenerateState();
   $('lipsync-cancel') && $('lipsync-cancel').classList.remove('hidden');
-  resetResult();
   const started = performance.now();
 
   try {
@@ -650,18 +779,16 @@ async function generate() {
       onProgress: (frac, message) => showProgress(message || 'Encoding MP4…', 0.9 + (frac || 0) * 0.09),
     });
     state.frames = [];
-    state.videoBlob = new Blob([mp4], { type: 'video/mp4' });
-    state.videoUrl = URL.createObjectURL(state.videoBlob);
-    const video = $('lipsync-video');
-    if (video) video.src = state.videoUrl;
-    const card = $('lipsync-result-card');
-    if (card) card.classList.remove('hidden');
-    const meta = $('lipsync-result-meta');
-    if (meta) {
-      meta.textContent = `${fmtDuration(frames.length / state.fps)} · ${formatBytes(state.videoBlob.size)} · ${photo.canvas.width}×${photo.canvas.height} · ${state.fps} fps${
-        trimmed ? ` · trimmed to ${cap}s` : ''
-      }`;
-    }
+    const blob = new Blob([mp4], { type: 'video/mp4' });
+    resultStore.add(blob, {
+      fps: state.fps,
+      durationSec: frames.length / state.fps,
+      width: photo.canvas.width,
+      height: photo.canvas.height,
+      trimmed,
+      cap,
+    });
+    renderResults();
     const secs = ((performance.now() - started) / 1000).toFixed(1);
     setStatus(`Video ready in ${secs}s. Download it below.`, 'success');
     showProgress('Done', 1);
@@ -775,14 +902,38 @@ async function prefetchModels() {
 // ---------------------------------------------------------------------------
 
 function downloadVideo() {
-  if (!state.videoBlob || !state.videoUrl) return;
-  const a = document.createElement('a');
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  a.href = state.videoUrl;
-  a.download = `talking-photo-${stamp}.mp4`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  const active = resultStore.active();
+  if (!active) return;
+  triggerDownload(active.url, active.name);
+}
+
+async function downloadAllResults() {
+  const items = resultStore.items;
+  if (!items.length) return;
+  if (items.length === 1) {
+    triggerDownload(items[0].url, items[0].name);
+    return;
+  }
+  const btn = $('lipsync-download-all');
+  const label = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Zipping…';
+  }
+  try {
+    const zip = new JSZip();
+    uniqueZipNames(items).forEach((f) => zip.file(f.name, f.blob));
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, `talking-photos-${items.length}.zip`);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`Zipped ${items.length} videos.`);
+  } catch (err) {
+    toast('Could not build the ZIP: ' + ((err && err.message) || err));
+  } finally {
+    if (btn) btn.textContent = label;
+    renderResults();
+  }
 }
 
 function bindPhotoDrop() {
@@ -885,6 +1036,15 @@ export function setupLipsync(options = {}) {
   $('lipsync-generate') && $('lipsync-generate').addEventListener('click', generate);
   $('lipsync-cancel') && $('lipsync-cancel').addEventListener('click', cancelGeneration);
   $('lipsync-download') && $('lipsync-download').addEventListener('click', downloadVideo);
+  $('lipsync-download-all') && $('lipsync-download-all').addEventListener('click', downloadAllResults);
+  $('lipsync-clear-results') && $('lipsync-clear-results').addEventListener('click', () => armResultDelete('results-all'));
+  // Clicking outside the result list cancels an armed delete / clear-all.
+  document.addEventListener('pointerdown', (e) => {
+    if (!state.resultConfirm.kind) return;
+    if (e.target.closest('[data-lr-act="remove"], #lipsync-clear-results, #lipsync-result-list')) return;
+    cancelResultConfirm();
+    renderResults();
+  });
   $('lipsync-model-prefetch') && $('lipsync-model-prefetch').addEventListener('click', prefetchModels);
   $('lipsync-model-delete') &&
     $('lipsync-model-delete').addEventListener('click', async () => {
@@ -903,5 +1063,30 @@ export function setupLipsync(options = {}) {
     });
 
   updateGenerateState();
+  renderResults();
+
+  // Small test hooks (same pattern as the Audio tab) so checks can exercise the
+  // result list without downloading the 138 MB model.
+  window.__lipsyncResults = () =>
+    resultStore.items.map((r) => ({
+      id: r.id,
+      name: r.name,
+      size: r.size,
+      mime: r.mime,
+      url: r.url,
+      active: r.id === resultStore.activeId,
+    }));
+  window.__lipsyncAddResult = (name, bytes, mime = 'video/mp4', meta = {}) => {
+    const blob = new Blob([bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)], { type: mime });
+    const item = resultStore.add(blob, { name, ...meta });
+    renderResults();
+    return item.id;
+  };
+  window.__lipsyncZip = async () => {
+    const zip = new JSZip();
+    uniqueZipNames(resultStore.items).forEach((f) => zip.file(f.name, f.blob));
+    return zip.generateAsync({ type: 'blob', compression: 'STORE' });
+  };
+
   return { refreshClips, useSpeechClip, setMode: setSpeechMode };
 }

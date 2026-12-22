@@ -21,6 +21,9 @@ import {
   videoSeconds,
 } from '../src/lipsync/mel.js';
 
+import { pasteWeights, unsharpRgba, blendImageData } from '../src/lipsync/face.js';
+import { createResultStore, resultMetaText, uniqueZipNames } from '../src/lipsync/results.js';
+
 let passed = 0;
 let failed = 0;
 const failures = [];
@@ -211,6 +214,87 @@ function naiveMel(pcm) {
   let peak = 0;
   for (const v of out) peak = Math.max(peak, Math.abs(v));
   check('resample keeps amplitude', peak > 0.9 && peak <= 1.0001);
+}
+
+// --- Talking Photo compositing quality --------------------------------------
+{
+  const w = 100;
+  const h = 100;
+  const weights = pasteWeights(w, h);
+  check('paste weights size', weights.length === w * h);
+  // Upper face (eyes/brows/forehead) must stay 100% original.
+  check('upper face weight is zero', weights[Math.floor(h * 0.3) * w + w / 2] === 0);
+  check('top row weight is zero', weights[0 + w / 2] === 0);
+  // Lower face centre is fully predicted, edges feather out.
+  check('lower face centre weight ~1', near(weights[Math.floor(h * 0.8) * w + w / 2], 1, 1e-6));
+  check('left edge feathers', weights[Math.floor(h * 0.8) * w] < 0.05);
+  check('right edge feathers', weights[Math.floor(h * 0.8) * w + w - 1] < 0.05);
+}
+
+{
+  const w = 5;
+  const h = 5;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    data[i * 4] = 100;
+    data[i * 4 + 1] = 100;
+    data[i * 4 + 2] = 100;
+    data[i * 4 + 3] = 255;
+  }
+  data[(2 * w + 2) * 4] = data[(2 * w + 2) * 4 + 1] = data[(2 * w + 2) * 4 + 2] = 200;
+  unsharpRgba(data, w, h, 0.5);
+  const center = data[(2 * w + 2) * 4];
+  const neighbor = data[(2 * w + 1) * 4];
+  check('unsharp boosts bright centre', center > 200, `center ${center}`);
+  check('unsharp darkens neighbouring pixel', neighbor < 100, `neighbor ${neighbor}`);
+  check('unsharp keeps alpha', data[(2 * w + 2) * 4 + 3] === 255);
+
+  const flat = new Uint8ClampedArray(4 * 4 * 4).fill(120);
+  for (let i = 0; i < 16; i++) flat[i * 4 + 3] = 255;
+  unsharpRgba(flat, 4, 4, 0.5);
+  check('unsharp leaves flat colour unchanged', flat[0] === 120 && flat[1] === 120 && flat[2] === 120);
+}
+
+{
+  const dst = new Uint8ClampedArray([0, 0, 0, 255, 100, 100, 100, 255]);
+  const src = new Uint8ClampedArray([200, 100, 50, 255, 0, 0, 0, 255]);
+  blendImageData(dst, src, new Float32Array([0.5, 0]));
+  check('blend uses weight', dst[0] === 100 && dst[1] === 50 && dst[2] === 25);
+  check('blend zero weight keeps dst', dst[4] === 100 && dst[5] === 100 && dst[6] === 100);
+}
+
+// --- Talking Photo result store ---------------------------------------------
+{
+  let urls = 0;
+  const revoked = [];
+  const fixed = new Date('2026-12-22T10:11:12.000Z');
+  const store = createResultStore({
+    createUrl: () => `blob:test/${++urls}`,
+    revokeUrl: (u) => revoked.push(u),
+    now: () => fixed,
+  });
+  const a = store.add({ size: 1000, type: 'video/mp4' }, { fps: 25, durationSec: 2, width: 640, height: 480 });
+  const b = store.add({ size: 2000, type: 'video/mp4' }, { fps: 25, durationSec: 3, width: 640, height: 480, trimmed: true, cap: 10 });
+  check('store adds results', store.size === 2);
+  check('store names unique in same second', a.name !== b.name && a.name.endsWith('.mp4') && b.name.includes('-2.mp4'), `${a.name} / ${b.name}`);
+  check('newest result becomes active', store.active().id === b.id);
+  check('store setActive switches preview', store.setActive(a.id).id === a.id && store.activeId === a.id);
+  check('store setActive rejects unknown', store.setActive(999) === null && store.activeId === a.id);
+  const meta = resultMetaText(b, (s) => `${s}s`, (n) => `${n}B`);
+  check('result meta text', meta === '3s · 2000B · 640×480 · 25 fps · trimmed to 10s', meta);
+  store.remove(a.id);
+  check('removing active selects remaining and revokes url', store.active().id === b.id && revoked.includes(a.url) && store.size === 1);
+  store.clear();
+  check('clear revokes remaining urls and empties store', store.size === 0 && store.active() === null && revoked.includes(b.url));
+}
+
+{
+  const named = uniqueZipNames([
+    { name: 'a.mp4', blob: 1 },
+    { name: 'a.mp4', blob: 2 },
+    { name: 'b.mp4', blob: 3 },
+  ]);
+  check('zip names deduplicated', named[0].name === 'a.mp4' && named[1].name === 'a (2).mp4' && named[2].name === 'b.mp4');
 }
 
 // --- Result -----------------------------------------------------------------

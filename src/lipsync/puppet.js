@@ -199,7 +199,7 @@ export async function renderPuppetFrames({
   onFrame,
   onProgress = () => {},
   signal,
-  jpegQuality = 0.9,
+  jpegQuality = 0.94,
 }) {
   if (!photo || !geometry) throw new Error('Puppet mode needs a face and a photo');
   const frames = Math.min(Math.floor(maxSeconds * fps), Math.ceil(pcm.length / (16000 / fps)));

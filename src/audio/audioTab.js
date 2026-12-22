@@ -335,6 +335,13 @@ export function setupAudioTab() {
   $('audio-play').addEventListener('click', togglePlay);
   $('audio-preview-sel').addEventListener('click', previewSelection);
 
+  // Result preview (video/image panel above the results list)
+  $('audio-result-preview-close') && $('audio-result-preview-close').addEventListener('click', hideResultPreview);
+  const resultVideoEl = $('audio-result-video');
+  if (resultVideoEl) {
+    ['play', 'pause', 'ended'].forEach((type) => resultVideoEl.addEventListener(type, syncResultPlayButtons));
+  }
+
   // Waveform interaction
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
@@ -359,6 +366,7 @@ export function setupAudioTab() {
         setPlayIcon(false);
         stopTicker();
       }
+      pauseResultPlayback();
     });
   }
 
@@ -378,6 +386,10 @@ export function setupAudioTab() {
   window.__audioAddFiles = addFiles;
   // Read-only result accessor so automated checks can inspect real output bytes.
   window.__audioResults = () => state.results.map((r) => ({ name: r.name, mime: r.mime, size: r.size, url: r.url }));
+  // Add a synthetic result (E2E checks for result previews without running FFmpeg).
+  window.__audioAddResult = (name, bytes, mime = 'application/octet-stream') => {
+    addResult(name, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), mime);
+  };
   // Build (but do not download) the selected ZIP so checks can read the entries.
   window.__audioZip = (ids) => {
     const picked = Array.isArray(ids)
@@ -710,6 +722,8 @@ function removeResult(id) {
     resultPlayer.pause();
     resultPlayer.removeAttribute('src');
   }
+  const previewBox = $('audio-result-preview');
+  if (previewBox && previewBox.dataset.id === String(id)) hideResultPreview();
   renderResults();
 }
 
@@ -1166,6 +1180,7 @@ async function togglePlay() {
     p.currentTime = 0;
   }
   try {
+    pauseResultPlayback();
     const v = $('audio-video-preview');
     if (v && !v.paused) v.pause();
     await p.play();
@@ -1186,6 +1201,7 @@ async function previewSelection() {
   }
   p.currentTime = Math.max(0, state.sel.start);
   try {
+    pauseResultPlayback();
     const v = $('audio-video-preview');
     if (v && !v.paused) v.pause();
     await p.play();
@@ -2675,14 +2691,16 @@ function renderResults() {
     .map((r) => {
       const armed = state.confirm.kind === 'result' && state.confirm.id === r.id;
       const checked = state.selected.has(r.id);
+      const kind = resultKind(r);
+      const icon = kind === 'video' ? '🎬' : kind === 'image' ? '🖼' : '🎧';
       return `<div class="audio-result${armed ? ' armed' : ''}">
         <input type="checkbox" class="ar-check" data-act="check" data-id="${r.id}"
           ${checked ? 'checked' : ''} aria-label="Select ${escapeHtml(r.name)} for the ZIP" />
-        <span class="af-icon">🎧</span>
+        <span class="af-icon">${icon}</span>
         <span class="ar-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
         <span class="ar-meta">${formatBytes(r.size)}</span>
         <span class="ar-actions">
-          <button type="button" class="btn-secondary btn-mini" data-act="play" data-id="${r.id}">▶</button>
+          <button type="button" class="btn-secondary btn-mini" data-act="play" data-id="${r.id}" title="Preview">▶</button>
           <button type="button" class="btn-primary btn-mini" data-act="download" data-id="${r.id}">⬇</button>
           <button type="button" class="btn-secondary btn-mini" data-act="share" data-id="${r.id}">📤</button>
           <button type="button" class="btn-secondary btn-mini${armed ? ' armed' : ''}" data-act="remove" data-id="${r.id}"
@@ -2713,6 +2731,7 @@ function renderResults() {
     });
   });
   updateZipBar();
+  syncResultPlayButtons();
 }
 
 /** Keep the header's Select all / ZIP controls in sync with the selection. */
@@ -2805,27 +2824,142 @@ function downloadResult(r) {
   document.body.removeChild(a);
 }
 
-function playResult(r, btn) {
-  if (!resultPlayer) {
-    resultPlayer = new Audio();
-    resultPlayer.addEventListener('ended', () => {
-      $('audio-results').querySelectorAll('[data-act="play"]').forEach((b) => { b.textContent = '▶'; });
-    });
+/** Classify a result so the preview can pick the right player. */
+function resultKind(r) {
+  const mime = String((r && r.mime) || '').toLowerCase();
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('image/')) return 'image';
+  return 'audio';
+}
+
+/** Sync the ▶/⏸ glyphs with whichever result is currently playing. */
+function syncResultPlayButtons() {
+  const wrap = $('audio-results');
+  if (!wrap) return;
+  const audioId = resultPlayer && !resultPlayer.paused ? resultPlayer.dataset.id : null;
+  const rv = $('audio-result-video');
+  const videoId = rv && !rv.paused && !rv.classList.contains('hidden') ? rv.dataset.id : null;
+  wrap.querySelectorAll('[data-act="play"]').forEach((b) => {
+    b.textContent = String(b.dataset.id) === audioId || String(b.dataset.id) === videoId ? '⏸' : '▶';
+  });
+}
+
+/** Hide the video/image result preview panel and release its source. */
+function hideResultPreview() {
+  const box = $('audio-result-preview');
+  const v = $('audio-result-video');
+  const img = $('audio-result-image');
+  if (v) {
+    v.pause();
+    if (v.dataset.id) {
+      v.removeAttribute('src');
+      delete v.dataset.id;
+      try { v.load(); } catch { /* ignore */ }
+    }
+    v.classList.add('hidden');
   }
-  if (resultPlayer.dataset.id === String(r.id) && !resultPlayer.paused) {
+  if (img) {
+    img.removeAttribute('src');
+    img.classList.add('hidden');
+  }
+  if (box) {
+    box.classList.add('hidden');
+    delete box.dataset.id;
+  }
+  syncResultPlayButtons();
+}
+
+/** Pause any playing result preview (used when the main transport starts). */
+function pauseResultPlayback() {
+  if (resultPlayer && !resultPlayer.paused) resultPlayer.pause();
+  const rv = $('audio-result-video');
+  if (rv && !rv.paused) rv.pause();
+  syncResultPlayButtons();
+}
+
+function pauseMainPreview() {
+  if (player && !player.paused) {
+    player.pause();
+    setPlayIcon(false);
+    stopTicker();
+  }
+  const v = $('audio-video-preview');
+  if (v && !v.paused) v.pause();
+}
+
+function playResult(r, btn) {
+  const kind = resultKind(r);
+  const rv = $('audio-result-video');
+  const img = $('audio-result-image');
+  const box = $('audio-result-preview');
+  const nameEl = $('audio-result-preview-name');
+  pauseMainPreview();
+
+  if (kind === 'audio') {
+    hideResultPreview();
+    if (!resultPlayer) {
+      resultPlayer = new Audio();
+      ['ended', 'pause', 'play'].forEach((type) => resultPlayer.addEventListener(type, syncResultPlayButtons));
+    }
+    if (resultPlayer.dataset.id === String(r.id) && !resultPlayer.paused) {
+      resultPlayer.pause();
+      syncResultPlayButtons();
+      return;
+    }
     resultPlayer.pause();
-    btn.textContent = '▶';
+    resultPlayer.src = r.url;
+    resultPlayer.dataset.id = String(r.id);
+    resultPlayer.play().catch((err) => {
+      toast('Cannot preview this format here (' + (err.message || err) + ')');
+      syncResultPlayButtons();
+    });
+    syncResultPlayButtons();
     return;
   }
-  resultPlayer.pause();
-  resultPlayer.src = r.url;
-  resultPlayer.dataset.id = String(r.id);
-  $('audio-results').querySelectorAll('[data-act="play"]').forEach((b) => { b.textContent = '▶'; });
-  btn.textContent = '⏸';
-  resultPlayer.play().catch((err) => {
-    toast('Cannot preview this format here (' + (err.message || err) + ')');
-    btn.textContent = '▶';
-  });
+
+  if (resultPlayer && !resultPlayer.paused) resultPlayer.pause();
+  if (!box) return;
+
+  if (kind === 'video') {
+    if (!rv) return;
+    if (img) {
+      img.classList.add('hidden');
+      img.removeAttribute('src');
+    }
+    box.classList.remove('hidden');
+    box.dataset.id = String(r.id);
+    if (nameEl) nameEl.textContent = r.name;
+    rv.classList.remove('hidden');
+    const same = rv.dataset.id === String(r.id);
+    if (!same) {
+      rv.pause();
+      rv.src = r.url;
+      rv.dataset.id = String(r.id);
+      try { rv.load(); } catch { /* ignore */ }
+    }
+    if (same && !rv.paused) {
+      rv.pause();
+    } else {
+      rv.play().catch(() => { /* autoplay blocked - the player has its own controls */ });
+    }
+    syncResultPlayButtons();
+    return;
+  }
+
+  // Image result: show it in the preview panel.
+  if (rv) {
+    rv.pause();
+    rv.classList.add('hidden');
+  }
+  box.classList.remove('hidden');
+  box.dataset.id = String(r.id);
+  if (nameEl) nameEl.textContent = r.name;
+  if (img) {
+    img.src = r.url;
+    img.alt = r.name;
+    img.classList.remove('hidden');
+  }
+  syncResultPlayButtons();
 }
 
 async function shareResult(r) {
@@ -2849,6 +2983,7 @@ function clearResults() {
     resultPlayer.pause();
     resultPlayer.removeAttribute('src');
   }
+  hideResultPreview();
   for (const r of state.results) URL.revokeObjectURL(r.url);
   state.results = [];
   state.selected.clear();
