@@ -158,10 +158,17 @@ export function drawWaveform(ctx, opts) {
     ctx.fillRect(x2 - 2, 0, 2, height);
   }
 
-  // Playhead
-  if (playRatio > 0) {
+  // Playhead (drawn from 0 too, so the white line can be grabbed and dragged)
+  if (duration > 0) {
+    const px = Math.max(0, Math.min(width, playedUpTo));
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(playedUpTo - 1, 0, 2, height);
+    ctx.fillRect(px - 1, 0, 2, height);
+    ctx.beginPath();
+    ctx.moveTo(Math.max(0, px - 6), 0);
+    ctx.lineTo(Math.min(width, px + 6), 0);
+    ctx.lineTo(px, 8);
+    ctx.closePath();
+    ctx.fill();
   }
 
   ctx.restore();

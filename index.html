@@ -963,6 +963,7 @@
             </div>
 
             <div class="controls-card">
+              <video id="audio-video-preview" class="audio-video-preview hidden" controls playsinline preload="metadata"></video>
               <div class="audio-wave-wrap">
                 <canvas id="audio-canvas" class="audio-canvas"></canvas>
                 <p id="audio-wave-note" class="audio-wave-note hidden">Waveform unavailable for this file - enter exact times below instead.</p>
@@ -973,7 +974,7 @@
                 <button id="audio-preview-sel" class="btn-secondary btn-mini">▶ Preview selection</button>
                 <label class="control-inline"><input type="checkbox" id="audio-loop" checked /> Loop selection</label>
               </div>
-              <p class="field-hint">Drag on the waveform to select a region · drag the edges to fine-tune · double-tap to select all. MP3 cuts land on frame boundaries (~26 ms).</p>
+              <p class="field-hint">Click the waveform to jump · drag the white line to scrub · drag elsewhere to select a region · drag the edges to fine-tune · double-tap to select all. MP3 cuts land on frame boundaries (~26 ms).</p>
             </div>
 
             <div class="controls-card">

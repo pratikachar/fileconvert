@@ -151,6 +151,8 @@ export const GUIDE = Object.freeze([
       'Convert between MP3, WAV, OGG and more.',
       'Normalise volume, change speed, or merge several files.',
       'Extract the audio track from a video.',
+      'Click the waveform to jump, drag the white playhead to scrub, or drag to select a region.',
+      'Video files show a built-in video preview player above the waveform.',
       'Clear all loaded files or results in one tap (click twice to confirm).',
     ],
     howto: [

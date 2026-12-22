@@ -340,11 +340,29 @@ export function setupAudioTab() {
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('pointerleave', () => {
+    if (!state.drag) canvas.style.cursor = '';
+  });
   canvas.addEventListener('dblclick', () => {
     selectFull();
     draw();
     syncCutInputs();
+    updateDenoiseProfileControl({ uncheckIfInvalid: true });
   });
+
+  // Native video preview and the audio transport share one file: never play both at once.
+  const videoPreview = $('audio-video-preview');
+  if (videoPreview) {
+    videoPreview.addEventListener('play', () => {
+      if (player && !player.paused) {
+        player.pause();
+        setPlayIcon(false);
+        stopTicker();
+      }
+    });
+  }
+
+  syncVideoPreview(null);
 
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => {
@@ -556,6 +574,7 @@ function addFiles(list) {
         // Change Speed swaps its output list based on this answer.
         updateOutExtOptions();
         renderPanel();
+        syncVideoPreview(live);
       }
     });
   }
@@ -655,6 +674,7 @@ function removeFile(id) {
 
   if (!state.files.length) {
     stopPlayback();
+    syncVideoPreview(null);
     $('audio-workspace').classList.add('hidden');
     $('audio-upload-zone').style.display = '';
     state.sel = { start: 0, end: 0 };
@@ -669,6 +689,7 @@ function clearFiles() {
   clearTimeout(state.confirmTimer);
   state.confirm = { kind: null, id: null };
   stopPlayback();
+  syncVideoPreview(null);
   for (const f of state.files) URL.revokeObjectURL(f.url);
   state.files = [];
   state.activeId = null;
@@ -741,6 +762,7 @@ async function setActive(id) {
 
   stopPlayback();
   state.activeId = id;
+  syncVideoPreview(item);
   selectFull();
   renderFileList();
   updateOutExtOptions();
@@ -824,9 +846,53 @@ async function ensurePeaks(item, onProgress = () => {}) {
 // ============================================
 // Waveform + selection
 // ============================================
+const DRAG_THRESHOLD_PX = 3;
+const PLAYHEAD_GRAB_PX = 8;
+
+/** True when the current waveform selection is a usable noise-only profile. */
+function denoiseProfileOk(item = activeFile()) {
+  if (!item || !item.duration) return false;
+  const len = state.sel.end - state.sel.start;
+  return len >= 0.5 && len < item.duration * 0.5;
+}
+
+/**
+ * Live-update the denoise "use selection as noise profile" checkbox without
+ * re-rendering the tool panel (so other unsaved fields are kept).
+ */
+function updateDenoiseProfileControl({ uncheckIfInvalid = false } = {}) {
+  const cb = $('ao-dn-profile');
+  if (!cb) return;
+  const ok = denoiseProfileOk();
+  cb.disabled = !ok;
+  if (!ok && uncheckIfInvalid) cb.checked = false;
+  const note = $('ao-dn-profile-note');
+  if (note) {
+    note.textContent = ok
+      ? ` (${ops.r3(state.sel.start)}s - ${ops.r3(state.sel.end)}s)`
+      : ' (drag a short noise-only part first)';
+  }
+  const label = $('ao-dn-profile-label');
+  if (label) {
+    label.title = ok
+      ? 'Use the selected noise-only stretch as the noise profile'
+      : 'Drag a short noise-only stretch on the waveform first (at least 0.5s and less than half the file).';
+  }
+}
+
 function selectFull() {
   const item = activeFile();
   state.sel = { start: 0, end: item && item.duration ? item.duration : 0 };
+  updateDenoiseProfileControl({ uncheckIfInvalid: true });
+}
+
+/** Current playhead time, but only for the active file. */
+function playTimeFor(item) {
+  if (player && item && player.dataset.id === String(item.id)) {
+    const t = Number(player.currentTime);
+    return Number.isFinite(t) && t > 0 ? Math.min(t, item.duration || t) : 0;
+  }
+  return 0;
 }
 
 function draw() {
@@ -834,7 +900,7 @@ function draw() {
   resizeCanvas();
   const item = activeFile();
   const dpr = window.devicePixelRatio || 1;
-  const playT = player ? player.currentTime : 0;
+  const playT = playTimeFor(item);
   drawWaveform(ctx, {
     peaks: item ? item.peaks : null,
     width: canvas.width / dpr,
@@ -846,6 +912,49 @@ function draw() {
     dpr,
   });
   $('audio-time').textContent = `${formatTime(playT)} / ${formatTime(item ? item.duration : 0)}`;
+}
+
+/** Move the playhead to `t` seconds without changing the selection. */
+function seekTo(t) {
+  const item = activeFile();
+  if (!item || !item.duration || item.isImage) return;
+  const target = Math.max(0, Math.min(item.duration, t));
+  const p = ensurePlayer();
+  if (p.dataset.id !== String(item.id)) {
+    p.src = item.url;
+    p.dataset.id = String(item.id);
+  }
+  if (p.readyState === 0) p._pendingSeek = target;
+  try {
+    p.currentTime = target;
+    if (p.readyState > 0) p._pendingSeek = null;
+  } catch {
+    /* metadata not ready yet - ensurePlayer applies _pendingSeek on loadedmetadata */
+  }
+  draw();
+}
+
+/** Cursor feedback: resize on playhead/selection edges, grab inside a range. */
+function updateCanvasCursor(e) {
+  if (!canvas || state.drag) return;
+  const item = activeFile();
+  if (!item || !item.duration) { canvas.style.cursor = ''; return; }
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const dur = item.duration;
+  let cursor = 'crosshair';
+  if (!item.isImage && Math.abs(x - xAtTime(playTimeFor(item), rect.width, dur)) <= PLAYHEAD_GRAB_PX) {
+    cursor = 'ew-resize';
+  } else {
+    const xs = xAtTime(state.sel.start, rect.width, dur);
+    const xe = xAtTime(state.sel.end, rect.width, dur);
+    const fullSel = state.sel.start <= 0.001 && state.sel.end >= dur - 0.001;
+    if (!fullSel && xe - xs > 2) {
+      if (Math.abs(x - xs) <= 10 || Math.abs(x - xe) <= 10) cursor = 'ew-resize';
+      else if (x > xs && x < xe) cursor = 'grab';
+    }
+  }
+  canvas.style.cursor = cursor;
 }
 
 function onPointerDown(e) {
@@ -861,29 +970,45 @@ function onPointerDown(e) {
   // A full-length selection behaves like "no selection yet", otherwise every
   // drag would try to move a file-length region and get clamped to a no-op.
   const fullSel = state.sel.start <= 0.001 && (!item.duration || state.sel.end >= item.duration - 0.001);
+  const playX = xAtTime(playTimeFor(item), rect.width, item.duration);
 
   let mode = 'new';
-  if (!fullSel && hasRange) {
+  if (!item.isImage && Math.abs(x - playX) <= PLAYHEAD_GRAB_PX) {
+    mode = 'seek'; // grab the running line to scrub anywhere
+  } else if (!fullSel && hasRange) {
     if (Math.abs(x - xs) <= EDGE) mode = 'start';
     else if (Math.abs(x - xe) <= EDGE) mode = 'end';
     else if (t > state.sel.start && t < state.sel.end) mode = 'move';
   }
 
-  state.drag = { mode, anchor: t, start0: state.sel.start, end0: state.sel.end };
+  state.drag = { mode, anchor: t, start0: state.sel.start, end0: state.sel.end, x0: x, moved: false };
   canvas.setPointerCapture(e.pointerId);
-  if (mode === 'new') {
-    state.sel = { start: t, end: t };
-  }
+  if (mode === 'seek') updateCanvasCursor(e);
   draw();
 }
 
 function onPointerMove(e) {
+  if (!state.drag) {
+    updateCanvasCursor(e);
+    return;
+  }
   const drag = state.drag;
   const item = activeFile();
   if (!drag || !item || !item.duration) return;
   const rect = canvas.getBoundingClientRect();
   const t = timeAtX(e.clientX - rect.left, rect.width, item.duration);
   const dur = item.duration;
+
+  if (drag.mode === 'seek') {
+    drag.moved = true;
+    seekTo(t);
+    return;
+  }
+
+  // Wait for real movement before collapsing/moving a selection: a plain click
+  // on the waveform is a seek, not a selection reset.
+  if (!drag.moved && Math.abs(e.clientX - drag.x0) <= DRAG_THRESHOLD_PX) return;
+  drag.moved = true;
 
   if (drag.mode === 'new') {
     state.sel = { start: Math.min(drag.anchor, t), end: Math.max(drag.anchor, t) };
@@ -904,15 +1029,33 @@ function onPointerMove(e) {
   }
   draw();
   syncCutInputs();
+  updateDenoiseProfileControl();
 }
 
 function onPointerUp(e) {
-  if (!state.drag) return;
+  const drag = state.drag;
+  if (!drag) return;
   state.drag = null;
   try { canvas.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
-  if (state.sel.end - state.sel.start < 0.02) selectFull();
+
+  if (drag.mode === 'new' || drag.mode === 'move') {
+    if (!drag.moved) {
+      // A plain click jumps the playhead to that point without touching the selection.
+      seekTo(drag.anchor);
+      updateCanvasCursor(e);
+      return;
+    }
+  }
+  if (drag.mode === 'seek') {
+    updateCanvasCursor(e);
+    return;
+  }
+
+  if (drag.moved && state.sel.end - state.sel.start < 0.02) selectFull();
   draw();
   syncCutInputs();
+  updateDenoiseProfileControl({ uncheckIfInvalid: true });
+  updateCanvasCursor(e);
 }
 
 function syncCutInputs() {
@@ -932,6 +1075,17 @@ function ensurePlayer() {
     player.addEventListener('ended', () => {
       setPlayIcon(false);
       stopTicker();
+    });
+    // A seek requested before metadata arrived is applied here.
+    player.addEventListener('loadedmetadata', () => {
+      if (typeof player._pendingSeek === 'number') {
+        const t = player._pendingSeek;
+        player._pendingSeek = null;
+        try {
+          player.currentTime = Math.min(t, Number.isFinite(player.duration) ? player.duration : t);
+        } catch { /* ignore */ }
+        draw();
+      }
     });
   }
   return player;
@@ -961,10 +1115,35 @@ function setPlayIcon(playing) {
   $('audio-play').textContent = playing ? '⏸ Pause' : '▶ Play';
 }
 
+/** Show a native video player above the waveform for files with a picture track. */
+function syncVideoPreview(item = activeFile()) {
+  const v = $('audio-video-preview');
+  if (!v) return;
+  const show = !!(item && hasVideoTrack(item));
+  if (!show) {
+    if (!v.paused) v.pause();
+    if (v.dataset.id) {
+      v.removeAttribute('src');
+      delete v.dataset.id;
+      try { v.load(); } catch { /* ignore */ }
+    }
+    v.classList.add('hidden');
+    return;
+  }
+  if (v.dataset.id !== String(item.id)) {
+    if (!v.paused) v.pause();
+    v.src = item.url;
+    v.dataset.id = String(item.id);
+    try { v.load(); } catch { /* ignore */ }
+  }
+  v.classList.remove('hidden');
+}
+
 function stopPlayback() {
   if (player) {
     player.pause();
     player.removeAttribute('src');
+    player._pendingSeek = null;
   }
   stopTicker();
   setPlayIcon(false);
@@ -987,6 +1166,8 @@ async function togglePlay() {
     p.currentTime = 0;
   }
   try {
+    const v = $('audio-video-preview');
+    if (v && !v.paused) v.pause();
     await p.play();
     setPlayIcon(true);
     startTicker();
@@ -1005,6 +1186,8 @@ async function previewSelection() {
   }
   p.currentTime = Math.max(0, state.sel.start);
   try {
+    const v = $('audio-video-preview');
+    if (v && !v.paused) v.pause();
     await p.play();
     setPlayIcon(true);
     startTicker();
@@ -1555,13 +1738,12 @@ function renderPanel() {
     const presets = Object.entries(ops.DENOISE_PRESETS)
       .map(([id, p]) => `<option value="${id}"${id === 'standard' ? ' selected' : ''}>${p.label} - ${p.desc}</option>`)
       .join('');
-    const selLen = state.sel.end - state.sel.start;
-    const profOk = !!(item && item.duration && selLen >= 0.5 && selLen < item.duration * 0.5);
+    const profOk = denoiseProfileOk(item);
     el.innerHTML = `
       <label class="control-label" for="ao-dn-preset">Cleanup strength</label>
       <select id="ao-dn-preset" class="form-select">${presets}</select>
-      <label class="control-inline"><input type="checkbox" id="ao-dn-profile"${profOk ? '' : ' disabled'} />
-        Use the waveform selection as the noise profile${profOk ? ` (${ops.r3(state.sel.start)}s - ${ops.r3(state.sel.end)}s)` : ' (drag a short noise-only part first)'}</label>
+      <label class="control-inline" id="ao-dn-profile-label" title="${profOk ? 'Use the selected noise-only stretch as the noise profile' : 'Drag a short noise-only stretch on the waveform first (at least 0.5s and less than half the file).'}"><input type="checkbox" id="ao-dn-profile"${profOk ? '' : ' disabled'} />
+        Use the waveform selection as the noise profile<span id="ao-dn-profile-note">${profOk ? ` (${ops.r3(state.sel.start)}s - ${ops.r3(state.sel.end)}s)` : ' (drag a short noise-only part first)'}</span></label>
       <p class="field-hint">Pick a stretch with ONLY background noise in it (room tone, no speech or music) - like a noise profile. Whole-file selections are rejected.</p>
       ${item && hasVideoTrack(item) ? `
       <label class="control-label" for="ao-dn-vout">For this video, output</label>
