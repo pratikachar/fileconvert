@@ -744,3 +744,10 @@ Five earlier attempts failed and were removed. Root cause found this time, and i
 - **Change**: CSS-only hide in `src/style.css` (`#speech-mode-photo`, `#speech-photo-panel`, `.tts-clip [data-act="photo"] { display: none !important; }`) plus `hidden` class on the `#speech-mode-photo` mode button in `index.html`. Feature code, markup, handlers and models remain intact and can be restored by removing the hide rule.
 - **Verified**: `test-guide` 75/75, `test-notify` 22/22, `test-lipsync` 75/75, `npm run build` green; headless Edge check passed (photo button display none, voice button visible, photo panel display none, voice panel flex, per-clip photo action display none, 0 console errors).
 - **Files**: `src/style.css`, `index.html`.
+
+## CLEANUP: Remove visible Talking Photo copy from tab and guide
+
+- **Request**: remove remaining tab description/title and tutorial text about Talking Photo so users see no option or copy for it; feature code stays hidden/in place.
+- **Changed**: `index.html` nav tab aria-label/title now "Text to Speech"; speech hero title/subtitle no longer mention Talking Photo, photos, or MP4 video; guide search placeholder uses "speech"; `src/guide/guideData.js` speech guide section retitled "Text to Speech" with voice-only summary/features/howto/fixes, and completion-alert text drops Talking Photo. Hidden feature markup and code untouched.
+- **Tests**: `scripts/test-guide.mjs` key-feature needle updated from Talking Photo to Voice studio - guide 75/75, notify 22/22, lipsync 75/75, audio-ops 254/254; `npm run build` green; headless Edge check passed (tab aria/title "Text to Speech", visible speech tab and guide body contain no "talking photo"/"talking"/"lip-sync"/"wav2lip" copy, 0 console errors).
+- **Files**: `index.html`, `src/guide/guideData.js`, `scripts/test-guide.mjs`.

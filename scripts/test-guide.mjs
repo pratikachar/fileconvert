@@ -28,7 +28,7 @@ for (const s of GUIDE) {
 }
 
 check('guide: demo ids are unique', new Set(GUIDE_DEMO_IDS).size === GUIDE_DEMO_IDS.length);
-check('guide: key features are documented', ['OCR', 'Talking Photo', 'Translate', 'PDF → Text'].every((needle) =>
+check('guide: key features are documented', ['OCR', 'Voice studio', 'Translate', 'PDF → Text'].every((needle) =>
   JSON.stringify(GUIDE).includes(needle)
 ));
 
