@@ -1360,6 +1360,22 @@
               <div id="pdf-file-list" class="audio-file-list"></div>
             </div>
 
+            <div id="pdf-preview-card" class="controls-card hidden">
+              <div class="audio-head-row">
+                <h3 class="controls-title">👁 PDF Preview <span class="pdf-preview-meta" id="pdf-preview-meta"></span></h3>
+                <div class="pdf-preview-controls">
+                  <button type="button" class="btn-secondary btn-mini" id="pdf-preview-prev" aria-label="Previous page" disabled>‹ Prev</button>
+                  <span class="pdf-preview-page" id="pdf-preview-page">–</span>
+                  <button type="button" class="btn-secondary btn-mini" id="pdf-preview-next" aria-label="Next page" disabled>Next ›</button>
+                  <button type="button" class="btn-secondary btn-mini" id="pdf-preview-close" aria-label="Close preview" title="Close preview">✕</button>
+                </div>
+              </div>
+              <div class="pdf-preview-stage" id="pdf-preview-stage">
+                <div class="pdf-preview-loading" id="pdf-preview-status">Opening PDF…</div>
+                <canvas id="pdf-preview-canvas" class="pdf-preview-canvas hidden" aria-label="PDF page preview"></canvas>
+              </div>
+            </div>
+
             <div class="controls-card">
               <h3 class="controls-title">🧰 Tools</h3>
               <div id="pdf-toolbar" class="audio-toolbar"></div>

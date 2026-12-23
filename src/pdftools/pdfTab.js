@@ -7,6 +7,7 @@ import JSZip from 'jszip';
 import { revealPanel } from '../utils/scrollPanel.js';
 import { OCR_LANGS } from '../editors/ocr.js';
 import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
+import { loadPdfjs } from './pdfText.js';
 
 // pdf-lib (~600 KB) stays out of the main bundle: this module never imports
 // pdftools.js statically. ensurePdfLib() dynamic-imports it on first need
@@ -80,6 +81,10 @@ const WM_FONT_CSS = {
 };
 
 const PDF_WM_MAX_SIDE = 1600;
+/** Long side (px) of each page image when a PDF is flattened for LinkedIn. */
+const PDF_FLATTEN_LONG_SIDE = 2000;
+/** Long side (px) of the largest preview page we ever rasterise. */
+const PDF_PREVIEW_MAX_PX = 2200;
 
 const state = {
   files: [],
@@ -92,6 +97,10 @@ const state = {
   wmPages: 'all',
   wmFileId: null,
   wmImage: null,
+  /** Bakes the watermark into page images so LinkedIn/social converters keep it. */
+  wmFlatten: true,
+  /** Inline PDF preview: { token, doc, renderTask, name, page, pages, source }. */
+  preview: { token: 0, doc: null, renderTask: null, name: '', page: 1, pages: 0, source: null },
 };
 
 function toast(msg) {
@@ -207,8 +216,16 @@ export function setupPdfTab() {
   document.getElementById('tab-btn-pdf').addEventListener('click', () => {
     ensurePdfLib().catch(() => {});
   }, { once: true });
+  setupPdfPreview();
   window.__pdfAddFiles = addFiles;
   window.__pdfResults = () => state.results.map((r) => ({ name: r.name, size: r.size, url: r.url }));
+  window.__pdfPreview = () => ({
+    visible: !$('pdf-preview-card').classList.contains('hidden'),
+    name: state.preview.name,
+    page: state.preview.page,
+    pages: state.preview.pages,
+    source: state.preview.source,
+  });
   renderPdfTools();
   renderPdfPanel();
   renderResults();
@@ -222,12 +239,25 @@ function renderFileList() {
       <span class="ar-name">${i + 1}. ${escapeHtml(f.name)}</span>
       <span class="ar-meta">${f.kind === 'pdf' ? (f.pages != null ? `${f.pages} pages` : 'unreadable') : 'image'} · ${formatBytes(f.size)}</span>
       <span class="ar-actions">
-        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="up" data-i="${i}"${i === 0 ? ' disabled' : ''}>↑</button>
-        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="down" data-i="${i}"${i === state.files.length - 1 ? ' disabled' : ''}>↓</button>
-        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="rm" data-i="${i}">✕</button>
+        ${f.kind === 'pdf' && f.pages != null ? `<button type="button" class="btn-secondary btn-mini" data-pdf-view="${f.id}" title="Preview ${escapeHtml(f.name)}" aria-label="Preview ${escapeHtml(f.name)}">👁</button>` : ''}
+        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="up" data-i="${i}"${i === 0 ? ' disabled' : ''} title="Move up">↑</button>
+        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="down" data-i="${i}"${i === state.files.length - 1 ? ' disabled' : ''} title="Move down">↓</button>
+        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="rm" data-i="${i}" title="Remove">✕</button>
       </span>
     </div>`).join('')
     : '<p class="audio-empty-note">No files yet.</p>';
+  list.querySelectorAll('[data-pdf-view]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const f = state.files.find((x) => x.id === +b.dataset.pdfView);
+      if (!f) return;
+      try {
+        const bytes = new Uint8Array(await f.file.arrayBuffer());
+        await openPdfPreview({ name: f.name, bytes, source: { type: 'file', id: f.id } });
+      } catch (err) {
+        toast('Preview failed: ' + (err && err.message ? err.message : err));
+      }
+    });
+  });
   list.querySelectorAll('[data-pdf-mv]').forEach((b) => {
     b.addEventListener('click', () => {
       const i = +b.dataset.i;
@@ -236,11 +266,15 @@ function renderFileList() {
       else if (mv === 'down' && i < state.files.length - 1) [state.files[i + 1], state.files[i]] = [state.files[i], state.files[i + 1]];
       else if (mv === 'rm') {
         const [gone] = state.files.splice(i, 1);
-        if (gone) URL.revokeObjectURL(gone.url);
+        if (gone) {
+          if (state.preview.source && state.preview.source.type === 'file' && state.preview.source.id === gone.id) closePdfPreview();
+          URL.revokeObjectURL(gone.url);
+        }
       }
       if (!state.files.length) {
         $('pdf-workspace').classList.add('hidden');
         $('pdf-upload-zone').classList.remove('hidden');
+        closePdfPreview();
       }
       renderFileList();
       renderPdfTools();
@@ -810,6 +844,14 @@ function renderWatermarkPanel(el) {
       ${WATERMARK_PRESET_CHIPS.map((p) => `<button type="button" class="btn-secondary btn-mini" data-wm-preset="${p.id}">${p.label}</button>`).join('')}
     </div>
 
+    <div class="wm-flat-box">
+      <label class="control-inline" for="pdf-wm-flatten">
+        <input type="checkbox" id="pdf-wm-flatten"${state.wmFlatten ? ' checked' : ''} />
+        Flatten pages to images (LinkedIn / social-safe)
+      </label>
+      <p class="field-hint">Recommended: bakes the watermark into each page image so LinkedIn, Canva and other PDF converters can't drop it. Uncheck for a smaller PDF with selectable text and a vector-sharp watermark.</p>
+    </div>
+
     <label class="control-label">Preview (page 1)</label>
     <div class="wm-preview-wrap">
       <div class="wm-page" id="pdf-wm-page"><div class="wm-layer" id="pdf-wm-layer"></div></div>
@@ -852,6 +894,8 @@ function renderWatermarkPanel(el) {
     state.wm.mode = 'text';
     renderPdfPanel();
   }));
+  const flattenBox = $('pdf-wm-flatten');
+  if (flattenBox) flattenBox.addEventListener('change', () => { state.wmFlatten = flattenBox.checked; });
 
   // Text inputs: keep state, refresh the preview only (no re-render = no lost focus).
   const bindText = (id, key, transform = (v) => v) => {
@@ -1091,6 +1135,226 @@ async function textToPngForPdf(text, opts, visibleWidth) {
   };
 }
 
+/* ---------------- PDF preview + LinkedIn-safe flattening ---------------- */
+
+function stopPreviewRender(p) {
+  if (p.renderTask) {
+    try { p.renderTask.cancel(); } catch { /* ignore */ }
+    p.renderTask = null;
+  }
+  if (p.loadingTask) {
+    try { p.loadingTask.destroy(); } catch { /* ignore */ }
+    p.loadingTask = null;
+  }
+  if (p.doc) {
+    try { p.doc.destroy(); } catch { /* ignore */ }
+    p.doc = null;
+  }
+}
+
+function closePdfPreview() {
+  const card = $('pdf-preview-card');
+  const p = state.preview;
+  p.token++;
+  stopPreviewRender(p);
+  p.pages = 0; p.page = 1; p.name = ''; p.source = null;
+  const canvas = $('pdf-preview-canvas');
+  if (canvas) {
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas.classList.add('hidden');
+  }
+  const status = $('pdf-preview-status');
+  if (status) {
+    status.classList.add('hidden');
+    status.textContent = '';
+  }
+  const meta = $('pdf-preview-meta');
+  if (meta) meta.textContent = '';
+  const pageEl = $('pdf-preview-page');
+  if (pageEl) pageEl.textContent = '–';
+  const prev = $('pdf-preview-prev');
+  const next = $('pdf-preview-next');
+  if (prev) prev.disabled = true;
+  if (next) next.disabled = true;
+  if (card) card.classList.add('hidden');
+}
+
+async function openPdfPreview({ name, bytes, source = null }) {
+  const card = $('pdf-preview-card');
+  if (!card) return;
+  const p = state.preview;
+  p.token++;
+  const token = p.token;
+  stopPreviewRender(p);
+  p.name = name;
+  p.source = source;
+  p.page = 1;
+  p.pages = 0;
+
+  card.classList.remove('hidden');
+  $('pdf-preview-meta').textContent = name;
+  $('pdf-preview-page').textContent = '–';
+  $('pdf-preview-prev').disabled = true;
+  $('pdf-preview-next').disabled = true;
+  const canvas = $('pdf-preview-canvas');
+  const status = $('pdf-preview-status');
+  canvas.classList.add('hidden');
+  status.classList.remove('hidden');
+  status.textContent = 'Opening PDF…';
+
+  try {
+    const pdfjs = await loadPdfjs();
+    if (token !== p.token) return;
+    const loadingTask = pdfjs.getDocument({
+      data: bytes.slice(),
+      isEvalSupported: false,
+      standardFontDataUrl: '/pdfjs/standard_fonts/',
+      cMapUrl: '/pdfjs/cmaps/',
+      cMapPacked: true,
+    });
+    p.loadingTask = loadingTask;
+    const doc = await loadingTask.promise;
+    if (token !== p.token) {
+      try { loadingTask.destroy(); } catch { /* ignore */ }
+      return;
+    }
+    p.loadingTask = null;
+    p.doc = doc;
+    p.pages = doc.numPages;
+    if (!p.pages) throw new Error('The PDF has no pages.');
+    await renderPdfPreviewPage(token);
+    card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  } catch (err) {
+    if (token !== p.token) return;
+    status.classList.remove('hidden');
+    canvas.classList.add('hidden');
+    status.textContent = 'Could not preview this PDF: ' + (err && err.message ? err.message : err);
+  }
+}
+
+async function renderPdfPreviewPage(token) {
+  const p = state.preview;
+  if (!p.doc || token !== p.token) return;
+  const canvas = $('pdf-preview-canvas');
+  const status = $('pdf-preview-status');
+  const stage = $('pdf-preview-stage');
+  if (p.renderTask) {
+    try { p.renderTask.cancel(); } catch { /* ignore */ }
+    p.renderTask = null;
+  }
+  status.classList.remove('hidden');
+  status.textContent = `Rendering page ${p.page} of ${p.pages}…`;
+  canvas.classList.add('hidden');
+  $('pdf-preview-prev').disabled = true;
+  $('pdf-preview-next').disabled = true;
+  try {
+    const page = await p.doc.getPage(p.page);
+    if (token !== p.token) return;
+    const base = page.getViewport({ scale: 1 });
+    const stageW = Math.max(180, (stage.clientWidth || 720) - 28);
+    const cssW = Math.min(960, stageW);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const longest = Math.max(base.width, base.height, 1);
+    const capScale = Math.min(6, PDF_PREVIEW_MAX_PX / longest);
+    const scale = Math.max(0.1, Math.min((cssW * dpr) / Math.max(1, base.width), capScale));
+    const viewport = page.getViewport({ scale });
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    canvas.style.width = `${Math.round(cssW)}px`;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const task = page.render({ canvas, canvasContext: ctx, viewport });
+    p.renderTask = task;
+    await task.promise;
+    if (token !== p.token) return;
+    p.renderTask = null;
+    page.cleanup();
+    canvas.classList.remove('hidden');
+    status.classList.add('hidden');
+    $('pdf-preview-page').textContent = `Page ${p.page} / ${p.pages}`;
+    $('pdf-preview-prev').disabled = p.page <= 1;
+    $('pdf-preview-next').disabled = p.page >= p.pages;
+  } catch (err) {
+    if (token !== p.token) return;
+    if (err && (err.name === 'RenderingCancelledException' || /cancel/i.test(String(err.message || '')))) return;
+    status.classList.remove('hidden');
+    status.textContent = 'Could not render this page: ' + (err && err.message ? err.message : err);
+  }
+}
+
+function setupPdfPreview() {
+  const prev = $('pdf-preview-prev');
+  const next = $('pdf-preview-next');
+  const close = $('pdf-preview-close');
+  if (close) close.addEventListener('click', closePdfPreview);
+  if (prev) prev.addEventListener('click', () => {
+    const p = state.preview;
+    if (!p.doc || p.page <= 1) return;
+    p.page--;
+    renderPdfPreviewPage(p.token);
+  });
+  if (next) next.addEventListener('click', () => {
+    const p = state.preview;
+    if (!p.doc || p.page >= p.pages) return;
+    p.page++;
+    renderPdfPreviewPage(p.token);
+  });
+}
+
+/**
+ * Rasterise every page of a watermarked PDF and rebuild it as image-only
+ * pages. Print-to-PDF is the known workaround for LinkedIn dropping
+ * transparent/overlay watermarks; this does the same flattening in-app so the
+ * downloaded file can go straight into a LinkedIn carousel.
+ */
+async function flattenPdfForShare(bytes, onProgress = () => {}) {
+  const pdfjs = await loadPdfjs();
+  const loadingTask = pdfjs.getDocument({
+    data: bytes.slice(),
+    isEvalSupported: false,
+    standardFontDataUrl: '/pdfjs/standard_fonts/',
+    cMapUrl: '/pdfjs/cmaps/',
+    cMapPacked: true,
+  });
+  const doc = await loadingTask.promise;
+  try {
+    const PT = await ensurePdfLib();
+    const pages = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      onProgress(`Flattening page ${n}/${doc.numPages}…`, n, doc.numPages);
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const longest = Math.max(base.width, base.height, 1);
+      const scale = Math.min(4, Math.max(0.4, PDF_FLATTEN_LONG_SIDE / longest));
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+      if (!blob) throw new Error(`Could not flatten page ${n}.`);
+      pages.push({
+        bytes: new Uint8Array(await blob.arrayBuffer()),
+        mime: 'image/jpeg',
+        width: base.width,
+        height: base.height,
+      });
+      page.cleanup();
+      canvas.width = 0;
+      canvas.height = 0;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    return await PT.imagesToPagePdf(pages);
+  } finally {
+    try { await doc.destroy(); } catch { /* ignore */ }
+  }
+}
+
 async function runWatermark() {
   const f = wmFile();
   if (!f) return;
@@ -1121,15 +1385,26 @@ async function runWatermark() {
     }
 
     setBusy(`Stamping ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}…`);
-    const out = await PT.applyWatermark(bytes, opts, {
+    let out = await PT.applyWatermark(bytes, opts, {
       onProgress: (done, total) => setBusy(`Stamping page ${done}/${total}…`),
     });
+    let flattened = false;
+    if (state.wmFlatten) {
+      try {
+        out = await flattenPdfForShare(out, (msg) => setBusy(msg));
+        flattened = true;
+      } catch (err) {
+        console.warn('PDF flatten failed, keeping the standard watermarked PDF:', err);
+        toast('Could not flatten pages - saved a standard watermarked PDF instead.');
+      }
+    }
     const base = f.name.replace(/\.pdf$/i, '');
     addResult(`${base}-watermarked.pdf`, out, 'application/pdf');
     const status = $('pdf-status');
-    if (status) status.textContent = `Watermarked ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.${note}`;
+    const flatNote = flattened ? ' Flattened to image pages so LinkedIn and other carousels show the watermark.' : '';
+    if (status) status.textContent = `Watermarked ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.${note}${flatNote}`;
     toast(`Watermarked ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.`);
-    notifyTaskDone('PDF watermark finished', `Stamped ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.`, { startedAt });
+    notifyTaskDone('PDF watermark finished', `Stamped ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}${flattened ? ' (flattened)' : ''}.`, { startedAt });
   } catch (err) {
     const status = $('pdf-status');
     if (status) status.textContent = '';
@@ -1161,9 +1436,22 @@ function renderResults() {
       <span class="ar-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
       <span class="ar-meta">${formatBytes(r.size)}</span>
       <span class="ar-actions">
-        <button type="button" class="btn-primary btn-mini" data-pdf-dl="${r.id}">⬇</button>
+        ${r.mime === 'application/pdf' ? `<button type="button" class="btn-secondary btn-mini" data-pdf-rview="${r.id}" title="Preview ${escapeHtml(r.name)}" aria-label="Preview ${escapeHtml(r.name)}">👁</button>` : ''}
+        <button type="button" class="btn-primary btn-mini" data-pdf-dl="${r.id}" title="Download ${escapeHtml(r.name)}" aria-label="Download ${escapeHtml(r.name)}">⬇</button>
       </span>
     </div>`).join('');
+  wrap.querySelectorAll('[data-pdf-rview]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const r = state.results.find((x) => x.id === +b.dataset.pdfRview);
+      if (!r) return;
+      try {
+        const bytes = new Uint8Array(await r.blob.arrayBuffer());
+        await openPdfPreview({ name: r.name, bytes, source: { type: 'result', id: r.id } });
+      } catch (err) {
+        toast('Preview failed: ' + (err && err.message ? err.message : err));
+      }
+    });
+  });
   wrap.querySelectorAll('[data-pdf-dl]').forEach((b) => {
     b.addEventListener('click', () => {
       const r = state.results.find((x) => x.id === +b.dataset.pdfDl);
@@ -1179,6 +1467,7 @@ function renderResults() {
 }
 
 function clearResults() {
+  if (state.preview.source && state.preview.source.type === 'result') closePdfPreview();
   for (const r of state.results) URL.revokeObjectURL(r.url);
   state.results = [];
   renderResults();

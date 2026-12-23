@@ -2708,6 +2708,62 @@ html {
   flex-wrap: wrap;
 }
 
+.wm-flat-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--bg-glass);
+}
+.wm-flat-box .field-hint {
+  margin: 6px 0 0;
+}
+
+/* PDF preview card (uploaded PDFs + PDF results). */
+.pdf-preview-meta {
+  margin-left: 8px;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.pdf-preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.pdf-preview-page {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.pdf-preview-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  max-height: 75vh;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--bg-glass);
+}
+.pdf-preview-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+}
+.pdf-preview-loading {
+  padding: 18px 4px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 .wm-preview-wrap {
   display: flex;
   justify-content: center;

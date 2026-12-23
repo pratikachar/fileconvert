@@ -11,7 +11,7 @@ import {
   WATERMARK_POSITIONS, WATERMARK_FONTS, WATERMARK_PRESETS, WATERMARK_MAX_TEXT,
   watermarkDefaults, hexToRgb01, normalizeWatermarkOptions, rotatedBox, anchorForBox,
   marginBox, watermarkCentres, visibleSize, visibleToPage, pageAngleFor,
-  canEncodeStandardText, pdfPageInfo, applyWatermark, optimizePdf,
+  canEncodeStandardText, pdfPageInfo, applyWatermark, optimizePdf, imagesToPagePdf,
 } from '../src/pdftools/pdftools.js';
 import { PDF_TOOLS, WM_POS, WM_DEFAULTS } from '../src/pdftools/pdfTab.js';
 import {
@@ -389,6 +389,33 @@ const b = await blankPdf(3, 'B');
   let threw = false;
   try { await optimizePdf(new Uint8Array()); } catch { threw = true; }
   check('optimize: empty input rejected', threw);
+}
+
+{
+  // Flattened (image-only) PDFs for LinkedIn/social carousels.
+  const flat = await imagesToPagePdf([
+    { bytes: ONE_PX_PNG, mime: 'image/png', width: 400, height: 500 },
+    { bytes: ONE_PX_PNG, mime: 'image/png', width: 612, height: 792 },
+  ]);
+  check('flatten: keeps one page per rendered page', (await pdfPageCount(flat)) === 2);
+  const flatDoc = await PDFDocument.load(flat);
+  const s0 = flatDoc.getPage(0).getSize();
+  const s1 = flatDoc.getPage(1).getSize();
+  check('flatten: keeps visible page sizes', s0.width === 400 && s0.height === 500 && s1.width === 612 && s1.height === 792,
+    `${JSON.stringify(s0)} ${JSON.stringify(s1)}`);
+  check('flatten: pages are image-only (no fonts/text)',
+    (await pageResourceKeys(flat, 0, 'Font')).length === 0 && (await pageResourceKeys(flat, 0, 'XObject')).length === 1
+    && (await pageContent(flat, 0)).includes(' Do'));
+  check('flatten: no transparency or annotations',
+    (await pageAlphas(flat, 0)).length === 0 && !(await pageContent(flat, 0)).includes(' gs'));
+  check('flatten: saved with a classic xref table', !Buffer.from(flat).toString('latin1').includes('/Type /XRef'));
+
+  let threw = false;
+  try { await imagesToPagePdf([]); } catch { threw = true; }
+  check('flatten: empty page list refused', threw);
+  threw = false;
+  try { await imagesToPagePdf([{ bytes: new Uint8Array(), mime: 'image/jpeg', width: 10, height: 10 }]); } catch { threw = true; }
+  check('flatten: invalid page image refused', threw);
 }
 
 console.log(`${pass} checks passed, ${fails.length} failed`);

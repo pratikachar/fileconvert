@@ -131,6 +131,29 @@ export async function imagesToPdf(images, mode = 'fit') {
   return out.save();
 }
 
+/**
+ * Build a PDF from already-rendered page images, one page per item. Each item
+ * is { bytes, mime, width, height } where width/height are the page size in
+ * points. Used by the watermark tool's "flatten" option: baking every page
+ * (watermark included) into a single image removes layers, transparency
+ * groups and annotations, so LinkedIn/social PDF converters show exactly what
+ * the browser shows. Saved with a classic xref table for widest compatibility.
+ */
+export async function imagesToPagePdf(pages) {
+  if (!pages || !pages.length) throw new Error('No pages to flatten.');
+  const out = await PDFDocument.create();
+  for (const p of pages) {
+    const bytes = p && p.bytes;
+    const w = Number(p && p.width);
+    const h = Number(p && p.height);
+    if (!bytes || !bytes.length || !(w > 0) || !(h > 0)) throw new Error('Invalid flattened page.');
+    const img = p.mime === 'image/png' ? await out.embedPng(bytes) : await out.embedJpg(bytes);
+    const page = out.addPage([w, h]);
+    page.drawImage(img, { x: 0, y: 0, width: w, height: h });
+  }
+  return out.save({ useObjectStreams: false });
+}
+
 /** Read back every page's rotation (verifies rotatePages end to end). */
 export async function pageRotations(bytes) {
   const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
