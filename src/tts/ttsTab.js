@@ -49,6 +49,7 @@ import {
 import { runFFmpeg } from '../converters/media.js';
 import { formatBytes } from '../audio/waveform.js';
 import { setupLipsync } from '../lipsync/lipsyncTab.js';
+import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
 
 const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = 'fileforge-tts-v1';
@@ -679,6 +680,8 @@ async function speak() {
   state.runId += 1;
   const myRun = state.runId;
   state.abort = new AbortController();
+  prepareTaskNotify();
+  const startedAt = taskStartedAt();
   setBusy(true, 'Preparing voice…');
   showProgress('Preparing voice…', 0.02);
   refreshButtons();
@@ -736,6 +739,7 @@ async function speak() {
     saveSettings();
     refreshStorageUI();
     toggleClipPlayback(clip);
+    notifyTaskDone('Speech ready', `${voice.label} finished generating your clip.`, { startedAt });
   } catch (err) {
     if (myRun !== state.runId) return;
     if (/AbortError|Cancelled|cancelled/i.test(String((err && err.message) || err))) {
@@ -744,6 +748,7 @@ async function speak() {
       hideProgress();
       showError(friendlyError(err));
       toast(friendlyError(err));
+      notifyTaskDone('Speech generation failed', friendlyError(err), { startedAt });
     }
   } finally {
     if (myRun === state.runId) {

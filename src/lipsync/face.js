@@ -154,9 +154,43 @@ export function pasteWeights(width, height, { feather = 0.08, topFadeStart = 0.4
 }
 
 /**
- * Light unsharp mask on RGBA pixels in place (alpha untouched). Restores some
- * crispness to the upscaled 96px prediction without hard halos.
+ * Smooth elliptical mouth mask for pasting the Wav2Lip prediction.
+ *
+ * Diagnostics on the shipped checkpoint show the model's reliable, speech-driven
+ * detail is concentrated around the mouth/lips; pasting its whole lower half
+ * blurs the jaw and cheeks (the "blank space" look). This mask keeps the blend
+ * to a tight ellipse over the mouth with a soft rim, so the real lip motion
+ * shows while the surrounding face stays 100% original.
+ *
+ * @param {number} width
+ * @param {number} height
+ * @param {object} [opts]
+ * @param {number} [opts.cx] centre x as a fraction of width (default 0.5)
+ * @param {number} [opts.cy] centre y as a fraction of height (default 0.65)
+ * @param {number} [opts.rx] radius x as a fraction of width (default 0.24)
+ * @param {number} [opts.ry] radius y as a fraction of height (default 0.20)
+ * @param {number} [opts.feather] rim ramp fraction (default 0.35)
  */
+export function mouthMaskEllipse(width, height, { cx = 0.5, cy = 0.65, rx = 0.24, ry = 0.2, feather = 0.35 } = {}) {
+  const out = new Float32Array(width * height);
+  const smooth = (t) => {
+    const v = t < 0 ? 0 : t > 1 ? 1 : t;
+    return v * v * (3 - 2 * v);
+  };
+  const ccx = cx * width;
+  const ccy = cy * height;
+  const rrx = Math.max(1, rx * width);
+  const rry = Math.max(1, ry * height);
+  for (let y = 0; y < height; y++) {
+    const dy = (y - ccy) / rry;
+    for (let x = 0; x < width; x++) {
+      const dx = (x - ccx) / rrx;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      out[y * width + x] = 1 - smooth((d - (1 - feather)) / feather);
+    }
+  }
+  return out;
+}
 export function unsharpRgba(data, width, height, amount = 0.45) {
   if (!(amount > 0) || width < 3 || height < 3) return data;
   const src = new Uint8ClampedArray(data);
@@ -322,7 +356,7 @@ function scratchScaled(w, h) {
  * Scale the 96px prediction into the crop rectangle and blend it back with
  * feathered edges. Scratch canvases are reused across frames.
  */
-export function pastePrediction(frameCtx, pred, box, { bgr = true, size = FACE_SIZE, sharpen = 0.45 } = {}) {
+export function pastePrediction(frameCtx, pred, box, { bgr = true, size = FACE_SIZE, sharpen = 0.45, tightMouth = false } = {}) {
   const w = Math.max(1, Math.round(box.w));
   const h = Math.max(1, Math.round(box.h));
   const x = Math.max(0, Math.min(frameCtx.canvas.width - w, Math.round(box.x)));
@@ -340,7 +374,12 @@ export function pastePrediction(frameCtx, pred, box, { bgr = true, size = FACE_S
   unsharpRgba(src.data, w, h, sharpen);
 
   const dst = frameCtx.getImageData(x, y, w, h);
-  blendImageData(dst.data, src.data, weightsFor(w, h));
+  if (tightMouth) {
+    const mask = mouthMaskEllipse(w, h, { cx: 0.5, cy: 0.65, rx: 0.24, ry: 0.2, feather: 0.35 });
+    blendImageData(dst.data, src.data, mask);
+  } else {
+    blendImageData(dst.data, src.data, weightsFor(w, h));
+  }
   frameCtx.putImageData(dst, x, y);
 }
 

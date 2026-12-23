@@ -6,6 +6,7 @@
 import JSZip from 'jszip';
 import { revealPanel } from '../utils/scrollPanel.js';
 import { OCR_LANGS } from '../editors/ocr.js';
+import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
 
 // pdf-lib (~600 KB) stays out of the main bundle: this module never imports
 // pdftools.js statically. ensurePdfLib() dynamic-imports it on first need
@@ -297,6 +298,8 @@ function renderPdfPanel() {
       </div>
       <p class="field-hint" id="pdf-status"></p>`;
     $('pdf-run').addEventListener('click', async () => {
+      prepareTaskNotify();
+      const startedAt = taskStartedAt();
       setBusy('Merging…');
       try {
         const PT = await ensurePdfLib(setBusy);
@@ -305,9 +308,11 @@ function renderPdfPanel() {
         const out = await PT.mergePdfs(bufs);
         addResult(`merged-${bufs.length}-pdfs.pdf`, out, 'application/pdf');
         $('pdf-status').textContent = 'Done!';
+        notifyTaskDone('PDF merge finished', `${bufs.length} PDFs merged.`, { startedAt });
       } catch (err) {
         $('pdf-status').textContent = '';
         toast('Merge failed: ' + (err && err.message ? err.message : err));
+        notifyTaskDone('PDF merge failed', String((err && err.message) || err), { startedAt });
       } finally {
         setIdle();
       }
@@ -331,6 +336,8 @@ function renderPdfPanel() {
     $('pdf-run').addEventListener('click', async () => {
       const f = chosen();
       if (!f) return;
+      prepareTaskNotify();
+      const startedAt = taskStartedAt();
       const PT = await ensurePdfLib();
       const spec = PT.parsePageSpec($('pdf-split-range').value, f.pages);
       if (!spec.ok) { toast(spec.error); return; }
@@ -341,9 +348,11 @@ function renderPdfPanel() {
         const base = f.name.replace(/\.pdf$/i, '');
         addResult(`${base}-pages-${$('pdf-split-range').value.replace(/[^0-9a-z,-]/gi, '')}.pdf`, out, 'application/pdf');
         $('pdf-status').textContent = 'Done!';
+        notifyTaskDone('Pages extracted', `${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'} extracted.`, { startedAt });
       } catch (err) {
         $('pdf-status').textContent = '';
         toast('Extract failed: ' + (err && err.message ? err.message : err));
+        notifyTaskDone('Page extraction failed', String((err && err.message) || err), { startedAt });
       } finally {
         setIdle();
       }
@@ -351,6 +360,8 @@ function renderPdfPanel() {
     $('pdf-split-all').addEventListener('click', async () => {
       const f = chosen();
       if (!f || f.pages == null) { toast('That PDF is unreadable.'); return; }
+      prepareTaskNotify();
+      const startedAt = taskStartedAt();
       const PT = await ensurePdfLib();
       if (f.pages > PT.MAX_SPLIT_PAGES) {
         toast(`That file has ${f.pages} pages - split-all caps at ${PT.MAX_SPLIT_PAGES} per run. Use a range instead.`);
@@ -376,9 +387,11 @@ function renderPdfPanel() {
         setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
         $('pdf-status').textContent = 'Done!';
         toast(`${f.pages} pages saved to ZIP`);
+        notifyTaskDone('PDF split finished', `${f.pages} page${f.pages === 1 ? '' : 's'} saved to ZIP.`, { startedAt });
       } catch (err) {
         $('pdf-status').textContent = '';
         toast('Split failed: ' + (err && err.message ? err.message : err));
+        notifyTaskDone('PDF split failed', String((err && err.message) || err), { startedAt });
       } finally {
         setIdle();
       }
@@ -399,6 +412,8 @@ function renderPdfPanel() {
       </div>
       <p class="field-hint" id="pdf-status"></p>`;
     $('pdf-run').addEventListener('click', async () => {
+      prepareTaskNotify();
+      const startedAt = taskStartedAt();
       setBusy('Building…');
       try {
         const PT = await ensurePdfLib(setBusy);
@@ -411,9 +426,11 @@ function renderPdfPanel() {
         const out = await PT.imagesToPdf(imgs, mode);
         addResult(`photos-${imgs.length}.pdf`, out, 'application/pdf');
         $('pdf-status').textContent = 'Done!';
+        notifyTaskDone('PDF built', `${imgs.length} image${imgs.length === 1 ? '' : 's'} turned into a PDF.`, { startedAt });
       } catch (err) {
         $('pdf-status').textContent = '';
         toast('PDF build failed: ' + (err && err.message ? err.message : err));
+        notifyTaskDone('PDF build failed', String((err && err.message) || err), { startedAt });
       } finally {
         setIdle();
       }
@@ -441,6 +458,8 @@ function renderPdfPanel() {
     $('pdf-run').addEventListener('click', async () => {
       const f = state.files.find((x) => x.id === +$('pdf-rot-file').value);
       if (!f) return;
+      prepareTaskNotify();
+      const startedAt = taskStartedAt();
       const PT = await ensurePdfLib();
       const spec = PT.parsePageSpec($('pdf-rot-range').value, f.pages);
       if (!spec.ok) { toast(spec.error); return; }
@@ -451,9 +470,11 @@ function renderPdfPanel() {
         const base = f.name.replace(/\.pdf$/i, '');
         addResult(`${base}-rotated.pdf`, out, 'application/pdf');
         $('pdf-status').textContent = 'Done!';
+        notifyTaskDone('PDF rotation finished', `${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'} rotated.`, { startedAt });
       } catch (err) {
         $('pdf-status').textContent = '';
         toast('Rotate failed: ' + (err && err.message ? err.message : err));
+        notifyTaskDone('PDF rotation failed', String((err && err.message) || err), { startedAt });
       } finally {
         setIdle();
       }
@@ -505,6 +526,8 @@ function renderPdfPanel() {
       if (!file) return;
       const btn = $('pdf-text-run');
       btn.disabled = true;
+      prepareTaskNotify();
+      const startedAt = taskStartedAt();
       out.value = '';
       syncButtons();
       setProgress('Opening the PDF…', 3);
@@ -538,12 +561,15 @@ function renderPdfPanel() {
         if (result.text) {
           addResult(current.name, new TextEncoder().encode(result.text), 'text/plain');
           toast('Text extracted - see Results');
+          notifyTaskDone('PDF text extracted', `${pages} · ${result.chars.toLocaleString()} characters.`, { startedAt });
         } else {
           toast('No text found. Try enabling OCR or another language.');
+          notifyTaskDone('PDF text extraction finished', 'No text was found.', { startedAt });
         }
       } catch (err) {
         setProgress('Extraction failed: ' + (err && err.message ? err.message : err), 0);
         toast('PDF text extraction failed');
+        notifyTaskDone('PDF text extraction failed', String((err && err.message) || err), { startedAt });
       } finally {
         btn.disabled = false;
       }
@@ -601,6 +627,8 @@ function renderOptimizePanel(el) {
   $('pdf-run').addEventListener('click', async () => {
     const f = list.find((x) => x.id === +$('pdf-opt-file').value);
     if (!f) return;
+    prepareTaskNotify();
+    const startedAt = taskStartedAt();
     setBusy('Optimizing PDF structure…');
     try {
       const PT = await ensurePdfLib(setBusy);
@@ -612,13 +640,16 @@ function renderOptimizePanel(el) {
         const pct = Math.round((out.saved / out.originalBytes) * 100);
         $('pdf-status').textContent = `Saved ${formatBytes(out.saved)} (${pct}%): ${formatBytes(out.originalBytes)} → ${formatBytes(out.optimizedBytes)}.`;
         toast(`Optimized PDF saved ${formatBytes(out.saved)}.`);
+        notifyTaskDone('PDF optimize finished', `Saved ${formatBytes(out.saved)} (${pct}%).`, { startedAt });
       } else {
         $('pdf-status').textContent = `Not smaller: original ${formatBytes(out.originalBytes)}, re-saved ${formatBytes(out.optimizedBytes)}. The original is already compact and stays unchanged - nothing was added to Results.`;
         toast('Already compact - the original was kept.');
+        notifyTaskDone('PDF optimize finished', 'The original was already compact.', { startedAt });
       }
     } catch (err) {
       $('pdf-status').textContent = '';
       toast('Optimize failed: ' + (err && err.message ? err.message : err));
+      notifyTaskDone('PDF optimize failed', String((err && err.message) || err), { startedAt });
     } finally {
       setIdle();
     }
@@ -1063,6 +1094,8 @@ async function textToPngForPdf(text, opts, visibleWidth) {
 async function runWatermark() {
   const f = wmFile();
   if (!f) return;
+  prepareTaskNotify();
+  const startedAt = taskStartedAt();
   const PT = await ensurePdfLib();
   const spec = PT.parsePageSpec($('pdf-wm-range').value, f.pages);
   if (!spec.ok) { toast(spec.error); return; }
@@ -1096,10 +1129,12 @@ async function runWatermark() {
     const status = $('pdf-status');
     if (status) status.textContent = `Watermarked ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.${note}`;
     toast(`Watermarked ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.`);
+    notifyTaskDone('PDF watermark finished', `Stamped ${spec.pages.length} page${spec.pages.length === 1 ? '' : 's'}.`, { startedAt });
   } catch (err) {
     const status = $('pdf-status');
     if (status) status.textContent = '';
     toast('Watermark failed: ' + (err && err.message ? err.message : err));
+    notifyTaskDone('PDF watermark failed', String((err && err.message) || err), { startedAt });
   } finally {
     setIdle();
   }

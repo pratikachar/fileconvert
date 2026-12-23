@@ -4,6 +4,7 @@
  */
 
 import { runFFmpeg, runFFmpegSegments, runFFmpegSeries, fsName, getFFmpeg, resetFFmpegEngine, isFFmpegLoaded, isFFmpegLoading, getRecentFFmpegLogs as getFFmpegLogs, clearFFmpegLogs } from '../converters/media.js';
+import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
 import JSZip from 'jszip';
 import * as ops from './ops.js';
 import { revealPanel } from '../utils/scrollPanel.js';
@@ -2247,6 +2248,8 @@ async function previewDenoise() {
 async function runTool() {
   const item = activeFile();
   if (!item) return;
+  prepareTaskNotify();
+  const startedAt = taskStartedAt();
 
   clearRunError();
   const o = readPanel();
@@ -2458,6 +2461,7 @@ async function runTool() {
         } else {
           toast(`Split into ${parts.length} part${parts.length === 1 ? '' : 's'}${longest != null ? ` - longest ${longest.toFixed(2)}s` : ''}.`);
         }
+        notifyTaskDone('Split finished', `${parts.length} part${parts.length === 1 ? '' : 's'} ready to download.`, { startedAt });
         return;
       } else if (state.tool === 'split') {
         const thr = Number(o.thresholdDb || -40);
@@ -2518,6 +2522,7 @@ async function runTool() {
         stopElapsed();
         $('audio-cancel').classList.add('hidden');
         runBtn.disabled = false;
+        notifyTaskDone('Split finished', `Split into ${count} part${count === 1 ? '' : 's'}.`, { startedAt });
         return;
       } else if (state.tool === 'denoise') {
         const videoMode = hasVideoTrack(item) && o.videoOut;
@@ -2584,6 +2589,7 @@ async function runTool() {
         runBtn.disabled = false;
         liveRunId = 0;
         progress.classList.add('hidden');
+        notifyTaskDone('Frames extracted', `${count} frame${count === 1 ? '' : 's'} ready to download.`, { startedAt });
         return;
       } else if (state.tool === 'vgif') {
         downloadName = base + '-from-gif.mp4';
@@ -2641,6 +2647,7 @@ async function runTool() {
 
     if (liveRunId !== myRun) return; // cancelled while finishing: discard result, stay quiet
     addResult(downloadName, res.bytes, mime);
+    notifyTaskDone('Conversion finished', `${downloadName} is ready (${formatBytes(res.bytes)}).`, { startedAt });
     text.textContent = 'Done!';
     bar.style.width = '100%';
   } catch (err) {
@@ -2651,6 +2658,7 @@ async function runTool() {
     const msg = friendly || raw;
     showRunError(msg);
     toast(msg.slice(0, 180));
+    notifyTaskDone('Task failed', msg.slice(0, 180), { startedAt });
     progress.classList.add('hidden');
   } finally {
     stopElapsed();

@@ -1428,6 +1428,13 @@ html {
   border-color: var(--border-hover);
 }
 
+/* Notification toggle in the header. */
+#notify-btn.active,
+#notify-btn[aria-pressed='true'] {
+  border-color: var(--accent-green);
+  color: var(--accent-green);
+}
+
 .btn-primary {
   padding: 14px 22px;
   background: var(--gradient-btn);

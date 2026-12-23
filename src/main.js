@@ -27,6 +27,17 @@ import { setupDailyTab } from './daily/dailyTab.js';
 import { setupGuide } from './guide/guide.js';
 import { setupStudio } from './studio/studio.js';
 import { setupInstall } from './utils/install.js';
+import {
+  notifySupported,
+  notifyPermission,
+  notifyEnabled,
+  setNotifyEnabled,
+  requestNotifyPermission,
+  notifyTaskDone,
+  notifyButtonState,
+  prepareTaskNotify,
+  taskStartedAt,
+} from './utils/notify.js';
 import { takeInbox, routeShared } from './utils/sharedInbox.js';
 import { addRecent, listRecent, getRecent, clearRecent, timeAgo } from './utils/recentFiles.js';
 
@@ -358,6 +369,8 @@ function updateQualityVisibility() {
 
 async function startConversion() {
   if (!currentFile || !outputFormat.value) return;
+  prepareTaskNotify();
+  const startedAt = taskStartedAt();
 
   const ext = getExtension(currentFile.name);
   const info = getFormatInfo(ext);
@@ -404,10 +417,12 @@ async function startConversion() {
 
     downloadMeta.textContent = `${convertedFileName} · ${formatFileSize(blob.size)}`;
     showDownload();
+    notifyTaskDone('Conversion finished', `${convertedFileName} is ready (${formatFileSize(blob.size)}).`, { startedAt });
   } catch (err) {
     console.error('Conversion error:', err);
     showToast(err.message || 'Conversion failed. Please try again.');
     hideProgress();
+    notifyTaskDone('Conversion failed', err.message || 'The conversion could not be completed.', { startedAt });
   } finally {
     btnText.classList.remove('hidden');
     btnLoader.classList.add('hidden');
@@ -932,6 +947,50 @@ function showToast(message) {
 // ============================================
 // Initialize All Modules
 // ============================================
+function setupNotifications() {
+  const btn = document.getElementById('notify-btn');
+  if (!btn) return;
+  if (!notifySupported()) {
+    btn.hidden = true;
+    return;
+  }
+  const refresh = () => {
+    const s = notifyButtonState();
+    btn.hidden = s.hidden;
+    btn.textContent = s.label;
+    btn.setAttribute('aria-pressed', String(s.on));
+    btn.classList.toggle('active', s.on);
+    btn.title =
+      notifyPermission() === 'denied'
+        ? 'Notifications are blocked for this site - allow them in the browser site settings'
+        : s.on
+          ? 'Notifications are on - click to turn them off'
+          : 'Get a desktop notification when a long task finishes';
+  };
+  btn.addEventListener('click', async () => {
+    if (notifyPermission() === 'denied') {
+      showToast('Notifications are blocked. Allow them for this site in your browser settings, then reload.');
+      return;
+    }
+    if (notifyPermission() === 'default') {
+      const result = await requestNotifyPermission();
+      if (result !== 'granted') {
+        showToast('Notifications were not allowed. In-app progress still works.');
+        refresh();
+        return;
+      }
+      setNotifyEnabled(true);
+      showToast('Notifications on. Long tasks will notify you when they finish.');
+    } else {
+      setNotifyEnabled(!notifyEnabled());
+      showToast(notifyEnabled() ? 'Notifications on.' : 'Notifications off.');
+    }
+    refresh();
+  });
+  document.addEventListener('visibilitychange', refresh);
+  refresh();
+}
+
 function init() {
   setupTabNavigation();
   setupFileConverter();
@@ -947,6 +1006,7 @@ function init() {
   setupStudio();
   setupGuide();
   setupInstall();
+  setupNotifications();
   setupShortcuts();
   window.__converterLoadFile = handleFile;
   renderRecent();

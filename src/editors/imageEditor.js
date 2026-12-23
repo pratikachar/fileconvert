@@ -10,6 +10,7 @@ import JSZip from 'jszip';
 import { extractPalette } from './palette.js';
 import { recognizeImage, ocrSizeMB, OCR_MODES, OCR_LAYOUTS, OCR_PASSES } from './ocr.js';
 import { loadImageForCanvas, isSupportedImageFile } from '../utils/imageDecode.js';
+import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
 
 const EDITOR_MAX_DIM = 2400;
 const HISTORY_LIMIT = 25;
@@ -764,6 +765,8 @@ function openMagic() {
     const mask = new Uint8ClampedArray(maskCanvas.width * maskCanvas.height);
     for (let i = 0, q = 0; q < mask.length; i += 4, q++) mask[q] = px[i + 3];
     if (!mask.some((v) => v)) { toast('Paint over the object first'); return; }
+    prepareTaskNotify();
+    const startedAt = taskStartedAt();
     setLoading(true, 'Preparing the OpenCV engine…');
     try {
       const img = snapshot().data;
@@ -776,9 +779,11 @@ function openMagic() {
       editorCtx.putImageData(img, 0, 0);
       pushHistory();
       toast(`Filled ${(res.coverage * 100).toFixed(1)}% of the image (${s.method})`);
+      notifyTaskDone('Magic Remove finished', `Filled ${(res.coverage * 100).toFixed(1)}% of the image.`, { startedAt });
     } catch (err) {
       console.error('Magic Remove failed:', err);
       toast('Magic Remove failed: ' + (err && err.message ? err.message : err));
+      notifyTaskDone('Magic Remove failed', String((err && err.message) || err), { startedAt });
     } finally {
       setLoading(false);
     }
@@ -813,6 +818,8 @@ function openBg() {
       toast('Please confirm non-commercial use');
       return;
     }
+    prepareTaskNotify();
+    const startedAt = taskStartedAt();
     setLoading(true, 'Downloading model…');
     try {
       const srcBlob = await canvasToBlob('image/png', 1);
@@ -823,9 +830,11 @@ function openBg() {
       await blobToCanvas(blob);
       pushHistory();
       toast('Background removed');
+      notifyTaskDone('Background removed', 'The cut-out image is ready in the editor.', { startedAt });
     } catch (err) {
       toast('BG removal failed: ' + (err && err.message ? err.message : err));
       console.error('BG removal failed:', err);
+      notifyTaskDone('Background removal failed', String((err && err.message) || err), { startedAt });
     } finally {
       setLoading(false);
     }
@@ -905,6 +914,8 @@ function openAiUpscale() {
     }
     const model = modelSel();
     const scale = scaleSel();
+    prepareTaskNotify();
+    const startedAt = taskStartedAt();
     setLoading(true, 'Starting…');
     try {
       const out = await upscaleCanvas(editorCanvas, {
@@ -920,9 +931,11 @@ function openAiUpscale() {
       pushHistory();
       closeTool();
       toast(`AI upscaled ${scale}× → ${out.width} × ${out.height}`);
+      notifyTaskDone('AI upscale finished', `Upscaled ${scale}× → ${out.width} × ${out.height} px.`, { startedAt });
     } catch (err) {
       toast('AI upscale failed: ' + (err && err.message ? err.message : err));
       console.error('AI upscale failed:', err);
+      notifyTaskDone('AI upscale failed', String((err && err.message) || err), { startedAt });
     } finally {
       setLoading(false);
     }
@@ -1975,6 +1988,8 @@ async function openOcr() {
     }
   });
   $('ocr-go').addEventListener('click', async () => {
+    prepareTaskNotify();
+    const startedAt = taskStartedAt();
     setLoading(true, 'Preparing the OCR engine…');
     try {
       const res = await recognizeImage(editorCanvas, (m) => {
@@ -1990,17 +2005,20 @@ async function openOcr() {
       if (res.text) {
         const passName = OCR_PASSES[res.mode] || res.mode;
         $('ocr-stats').textContent = `${res.words} words · ${res.text.length} chars · confidence ${res.confidence}% · ${passName} won`;
+        notifyTaskDone('OCR finished', `${res.text.length} characters recognized.`, { startedAt });
       } else {
         const layout = $('ocr-layout').value;
         $('ocr-stats').textContent = layout === 'sparse'
           ? 'No text found - the image may be too blurry, too small, or genuinely blank. Try "Smart" quality and a phone photo taken straight on.'
           : 'No text found - try a sharper, higher-contrast image, or set the layout to "Sparse text" for signs, memes and screens.';
+        notifyTaskDone('OCR finished', 'No text found in the image.', { startedAt });
       }
       $('ocr-status').textContent = '';
     } catch (err) {
       console.error('OCR failed:', err);
       $('ocr-status').textContent = '';
       toast('OCR failed: ' + (err && err.message ? err.message : err));
+      notifyTaskDone('OCR failed', String((err && err.message) || err), { startedAt });
     } finally {
       setLoading(false);
     }

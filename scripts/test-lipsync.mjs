@@ -21,7 +21,8 @@ import {
   videoSeconds,
 } from '../src/lipsync/mel.js';
 
-import { pasteWeights, unsharpRgba, blendImageData } from '../src/lipsync/face.js';
+import { pasteWeights, unsharpRgba, blendImageData, mouthMaskEllipse } from '../src/lipsync/face.js';
+import { stripAlpha } from '../src/lipsync/puppet.js';
 import { createResultStore, resultMetaText, uniqueZipNames } from '../src/lipsync/results.js';
 
 let passed = 0;
@@ -261,6 +262,43 @@ function naiveMel(pcm) {
   blendImageData(dst, src, new Float32Array([0.5, 0]));
   check('blend uses weight', dst[0] === 100 && dst[1] === 50 && dst[2] === 25);
   check('blend zero weight keeps dst', dst[4] === 100 && dst[5] === 100 && dst[6] === 100);
+}
+
+// --- Puppet strip edge feathering --------------------------------------------
+{
+  const w = 100;
+  const h = 80;
+  const alpha = stripAlpha(w, h);
+  check('strip alpha size', alpha.length === w * h);
+  // Top row and bottom row must be fully transparent (feathered edges).
+  check('strip top row is transparent', near(alpha[0 * w + 50], 0, 1e-6));
+  check('strip bottom row is transparent', near(alpha[(h - 1) * w + 50], 0, 1e-6));
+  check('strip left col is transparent', near(alpha[40 * w + 0], 0, 1e-6));
+  check('strip right col is transparent', near(alpha[40 * w + w - 1], 0, 1e-6));
+  // Centre is fully opaque.
+  check('strip centre is opaque', near(alpha[40 * w + 50], 1, 1e-6));
+  // Alpha ramps monotonically from top edge to centre (no straight line seam).
+  let increasing = true;
+  for (let y = 1; y < 10; y++) {
+    if (alpha[y * w + 50] < alpha[(y - 1) * w + 50]) increasing = false;
+  }
+  check('strip alpha increases from top edge', increasing);
+}
+
+// --- Neural tight mouth mask ------------------------------------------------
+{
+  const w = 100;
+  const h = 100;
+  const mask = mouthMaskEllipse(w, h);
+  check('mouth mask size', mask.length === w * h);
+  // Centre of ellipse is at cy=0.65 (y=65), cx=0.5 (x=50).
+  check('mouth mask centre is opaque', near(mask[65 * w + 50], 1, 1e-6));
+  check('mouth mask corners are zero', near(mask[0], 0, 1e-6));
+  check('mouth mask edges are zero', near(mask[0 * w + 0], 0, 1e-6) && near(mask[(h - 1) * w + (w - 1)], 0, 1e-6));
+  // No part of the mask exceeds 1.
+  let max = 0;
+  for (let i = 0; i < mask.length; i++) max = Math.max(max, mask[i]);
+  check('mouth mask max is 1', near(max, 1, 1e-6));
 }
 
 // --- Talking Photo result store ---------------------------------------------

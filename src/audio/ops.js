@@ -206,7 +206,7 @@ export function buildVideoTrim({
   const wantVideo = keepVideo || !keepAudio;
   if (wantVideo) args.push('-map', '0:v:0?');
   if (keepAudio) args.push('-map', '0:a:0?');
-  args.push('-c', 'copy', '-avoid_negative_ts', 'make_zero', '-y', outName);
+  args.push('-c', 'copy', '-avoid_negative_ts', 'auto', '-y', outName);
   return args;
 }
 

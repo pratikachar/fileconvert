@@ -245,7 +245,7 @@ check('flac codec', has(codecArgs('flac'), '-c:a', 'flac'));
   check('vtrim: seeks before input', a.indexOf('-ss') < a.indexOf('-i') && a[a.indexOf('-ss') + 1] === '5');
   check('vtrim: duration cap', a.includes('-t') && a[a.indexOf('-t') + 1] === '10');
   check('vtrim: copies both streams', has(a, '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy'));
-  check('vtrim: negative ts shifted', a.includes('-avoid_negative_ts') && a[a.indexOf('-avoid_negative_ts') + 1] === 'make_zero');
+  check('vtrim: negative ts auto-shifted', a.includes('-avoid_negative_ts') && a[a.indexOf('-avoid_negative_ts') + 1] === 'auto');
   check('vtrim: writes to out name', a[a.length - 1] === 'out.mp4' && a[a.length - 2] === '-y');
 
   // Optional stream mapping must not fail on files lacking an audio track.

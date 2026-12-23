@@ -126,6 +126,47 @@ export function puppetGeometry(landmarks, width, height, box) {
 }
 
 // ---------------------------------------------------------------------------
+// Pure strip alpha (edge feathering for the puppet jaw strip)
+// ---------------------------------------------------------------------------
+
+/**
+ * Smoothstep t -> 0..1 for t in 0..1 (clamped).
+ */
+function smoothstep(t) {
+  const v = t < 0 ? 0 : t > 1 ? 1 : t;
+  return v * v * (3 - 2 * v);
+}
+
+/**
+ * Per-pixel alpha for the puppet jaw strip of size w x h.
+ * Top edge fades over ~0.10 of h, bottom over ~0.18, left/right over ~0.10
+ * of w. Alpha is the product of the four edge ramps so every edge is feathered
+ * (the old code only feathered the top, which showed as straight lines).
+ *
+ * @param {number} w
+ * @param {number} h
+ * @param {object} [opts]
+ * @param {number} [opts.top] top fade fraction (default 0.10)
+ * @param {number} [opts.bottom] bottom fade fraction (default 0.18)
+ * @param {number} [opts.side] side fade fraction (default 0.10)
+ */
+export function stripAlpha(w, h, opts = {}) {
+  const topF = opts.top ?? 0.10;
+  const bottomF = opts.bottom ?? 0.18;
+  const sideF = opts.side ?? 0.10;
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const topT = smoothstep(Math.min(1, y / Math.max(1, h * topF)));
+    const botT = smoothstep(Math.min(1, (h - 1 - y) / Math.max(1, h * bottomF)));
+    for (let x = 0; x < w; x++) {
+      const sideT = smoothstep(Math.min(1, x / Math.max(1, w * sideF))) * smoothstep(Math.min(1, (w - 1 - x) / Math.max(1, w * sideF)));
+      out[y * w + x] = topT * botT * sideT;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Browser renderer
 // ---------------------------------------------------------------------------
 
@@ -144,17 +185,15 @@ function makeStrip(source, geometry, box) {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(source, x, y, w, h, 0, 0, w, h);
 
-  // Feather the top edge so the jaw slide never shows a hard seam.
-  const fade = Math.max(3, Math.round(h * 0.09));
-  const gradient = ctx.createLinearGradient(0, 0, 0, fade);
-  gradient.addColorStop(0, 'rgba(0,0,0,0)');
-  gradient.addColorStop(0.55, 'rgba(0,0,0,0.75)');
-  gradient.addColorStop(1, 'rgba(0,0,0,1)');
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, w, fade);
-  ctx.fillRect(0, fade, w, h - fade);
-  ctx.globalCompositeOperation = 'source-over';
+  // Feather ALL FOUR EDGES of the strip so the jaw slide never shows a hard
+  // seam (previously only the top edge was feathered, which left visible
+  // straight lines down the sides and along the chin).
+  const img = ctx.getImageData(0, 0, w, h);
+  const alpha = stripAlpha(w, h);
+  for (let i = 0; i < w * h; i++) {
+    img.data[i * 4 + 3] = Math.round(alpha[i] * 255);
+  }
+  ctx.putImageData(img, 0, 0);
   return { canvas, x, y, w, h };
 }
 

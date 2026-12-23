@@ -36,6 +36,7 @@ import {
 } from './models.js';
 import { muxTalkingVideo } from './encode.js';
 import { renderPuppetFrames, puppetGeometry, PUPPET } from './puppet.js';
+import { prepareTaskNotify, notifyTaskDone } from '../utils/notify.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -492,7 +493,7 @@ async function processFrame(pred, index) {
   }
   const ctx = frameCanvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(photo.canvas, 0, 0);
-  pastePrediction(ctx, pred, photo.box);
+  pastePrediction(ctx, pred, photo.box, { tightMouth: true });
   const jpeg = await canvasToJpeg(frameCanvas, 0.95);
   state.frames[index] = jpeg;
   state.rendered += 1;
@@ -726,6 +727,7 @@ async function generate() {
   updateGenerateState();
   $('lipsync-cancel') && $('lipsync-cancel').classList.remove('hidden');
   const started = performance.now();
+  prepareTaskNotify();
 
   try {
     setStatus('Decoding the soundtrack…');
@@ -791,6 +793,7 @@ async function generate() {
     renderResults();
     const secs = ((performance.now() - started) / 1000).toFixed(1);
     setStatus(`Video ready in ${secs}s. Download it below.`, 'success');
+    notifyTaskDone('Talking Photo ready', `Your video finished in ${secs}s. Download it in FileForgeX.`, { startedAt: started });
     showProgress('Done', 1);
     setTimeout(hideProgress, 1200);
     $('lipsync-result-card') && $('lipsync-result-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -801,6 +804,7 @@ async function generate() {
     } else {
       fail(err);
       hideProgress();
+      notifyTaskDone('Talking Photo failed', String((err && err.message) || err || 'Generation failed'), { startedAt: started });
     }
   } finally {
     state.pending = null;

@@ -15,6 +15,7 @@ import {
   translateText, translatorCache, clearTranslatorCache, MODEL_MB,
   detectSourceLanguage, langName,
 } from './translator.js';
+import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -346,6 +347,7 @@ function renderTextPanel() {
       }
       const plan = syncRoute();
       if (!plan || !plan.length) { setStatus('Pick two different supported languages.', 0); return; }
+      prepareTaskNotify();
       const t0 = performance.now();
       setResult('');
       $('tt-tr-go').disabled = true;
@@ -365,9 +367,11 @@ function renderTextPanel() {
         setStatus(`Done in ${secs}s · ${out.length} chars.`, 100);
         refreshCache();
         toast('Translation ready');
+        notifyTaskDone('Translation ready', `${out.length} characters translated to ${langName(to)}.`, { startedAt: t0 });
       } catch (err) {
         setStatus('Translation failed: ' + (err && err.message ? err.message : err), 0);
         $('tt-tr-go').disabled = false;
+        notifyTaskDone('Translation failed', String((err && err.message) || err), { startedAt: t0 });
       }
     });
     $('tt-tr-copy').addEventListener('click', () => copyText($('tt-tr-out').value, 'Translation copied'));

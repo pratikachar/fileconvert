@@ -11,6 +11,7 @@ import {
   PASSPORT_PX, SHEET_W, SHEET_H,
 } from './imageStudio.js';
 import { loadImageForCanvas, isSupportedImageFile } from '../utils/imageDecode.js';
+import { prepareTaskNotify, notifyTaskDone, taskStartedAt } from '../utils/notify.js';
 
 const $ = (id) => document.getElementById(id);
 const STUDIO_MAX_DIM = 4096;
@@ -538,6 +539,8 @@ async function runBatch() {
     return;
   }
   state.busy = true;
+  prepareTaskNotify();
+  const startedAt = taskStartedAt();
   updateActionButtons();
   let okCount = 0;
   try {
@@ -577,6 +580,7 @@ async function runBatch() {
   } finally {
     state.busy = false;
     setProgress(true, `Finished: ${okCount} of ${state.queue.length} processed.`, 100);
+    notifyTaskDone('Image batch finished', `${okCount} of ${state.queue.length} image${state.queue.length === 1 ? '' : 's'} processed.`, { startedAt });
     setTimeout(() => { if (!state.busy) setProgress(false); }, 3500);
     renderQueue();
     updateActionButtons();
