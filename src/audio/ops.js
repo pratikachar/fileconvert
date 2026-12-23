@@ -108,6 +108,13 @@ export function explainMediaError(message) {
   return null;
 }
 
+/** Video containers offered as outputs by the video merge tool. */
+export const VIDEO_MERGE_OUT_FORMATS = [
+  { ext: 'mp4', label: 'MP4 (H.264/AAC)' },
+  { ext: 'mov', label: 'MOV (QuickTime)' },
+  { ext: 'mkv', label: 'MKV (Matroska)' },
+];
+
 /** Video containers offered as *outputs* by the video tools. */
 export const VIDEO_OUT_FORMATS = [
   { ext: 'mp4', label: 'MP4 (H.264/AAC)' },
@@ -279,6 +286,75 @@ export function buildConcat({ outName, outExt = 'mp3', bitrate = 192 }) {
 
 export function concatList(names) {
   return names.map((n) => `file '${n}'`).join('\n') + '\n';
+}
+
+/**
+ * Target frame size for video merging: even dimensions and a sane long-side
+ * cap so arbitrary phone clips can be normalised to one canvas without
+ * exploding memory. Falls back to 1280x720 for missing/invalid sizes.
+ */
+export function normalizeMergeSize(width, height, maxSide = 1920) {
+  const w0 = Number(width);
+  const h0 = Number(height);
+  const ok = Number.isFinite(w0) && Number.isFinite(h0) && w0 > 0 && h0 > 0 ? { w: w0, h: h0 } : { w: 1280, h: 720 };
+  const cap = Number(maxSide) > 0 ? Number(maxSide) : 1920;
+  const scale = Math.min(1, cap / Math.max(ok.w, ok.h));
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+  return { width: even(ok.w * scale), height: even(ok.h * scale) };
+}
+
+/**
+ * Pick the shared video-merge canvas from probed clip sizes: the largest
+ * valid picture wins (capped to an even <= maxSide long edge), so the main
+ * footage keeps its resolution while smaller/mixed clips are letterboxed.
+ */
+export function pickMergeCanvas(sizes = [], maxSide = 1920) {
+  let best = null;
+  for (const s of sizes || []) {
+    if (!s || !(Number(s.width) > 0) || !(Number(s.height) > 0)) continue;
+    const w = Number(s.width);
+    const h = Number(s.height);
+    if (!best || w * h > best.width * best.height) best = { width: w, height: h };
+  }
+  return normalizeMergeSize(best ? best.width : 1280, best ? best.height : 720, maxSide);
+}
+
+/** True when FFmpeg refused `-map 0:a:0` because the clip had no audio track. */
+export function isMissingAudioError(message) {
+  return /matches no streams|does not contain any stream|Stream map .*0:a|Output file .* does not contain any stream/i.test(String(message || ''));
+}
+
+/**
+ * Normalise one clip for video merging: fit+pad to the shared canvas, fixed
+ * fps 30, H.264/AAC MP4 clips that the concat demuxer can then stream-copy.
+ * `withAudio: false` supplies silent stereo audio for clips that have no
+ * soundtrack (so every normalised clip still has the same stream layout).
+ */
+export function buildVideoMergeClip({ inName, outName, width = 1280, height = 720, fps = 30, crf = 23, withAudio = true }) {
+  const size = normalizeMergeSize(width, height, 4096);
+  const vf = `scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease,pad=${size.width}:${size.height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps=${Math.max(1, Number(fps) || 30)},format=yuv420p`;
+  const args = ['-i', inName];
+  if (withAudio) {
+    args.push('-map', '0:v:0', '-map', '0:a:0');
+  } else {
+    args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000', '-map', '0:v:0', '-map', '1:a:0');
+  }
+  args.push(
+    '-vf', vf,
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
+  );
+  if (!withAudio) args.push('-shortest');
+  args.push('-movflags', '+faststart', '-y', outName);
+  return args;
+}
+
+/** Concatenate pre-normalised MP4 clips with stream copy (no second encode). */
+export function buildVideoMergeConcat({ listName = 'list.txt', outName, outExt = 'mp4' }) {
+  const args = ['-f', 'concat', '-safe', '0', '-i', listName, '-c', 'copy'];
+  if (['mp4', 'mov', 'm4v'].includes(String(outExt || '').toLowerCase())) args.push('-movflags', '+faststart');
+  args.push('-y', outName);
+  return args;
 }
 
 export function buildFade({ inName, outName, duration = null, fadeIn = 0, fadeOut = 0, outExt = 'mp3', bitrate = 192 }) {

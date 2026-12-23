@@ -11,6 +11,8 @@ import {
   atempoChain, codecArgs,
   canLosslessTrim, isSupportedInput, isVideoExt, isTaggable, extOf, r3, MP3_FRAME_SAMPLES,
   buildVideoTrim, canLosslessVideoTrim, VIDEO_OUT_FORMATS, TOOLS,
+  VIDEO_MERGE_OUT_FORMATS, normalizeMergeSize, pickMergeCanvas,
+  buildVideoMergeClip, buildVideoMergeConcat, isMissingAudioError,
   buildExtractFrame, buildGifToVideo, buildSlideshow, buildReplaceAudio,
   isImageExt, IMAGE_EXTS, SLIDESHOW_WIDTHS, MAX_EXTRACT_FRAMES,
   safeChunkSeconds, chunkPlan, chunkStrategy, chunkName, buildChunkSegments,
@@ -74,6 +76,41 @@ check('flac codec', has(codecArgs('flac'), '-c:a', 'flac'));
   check('concat encodes', has(a, '-c:a', 'libmp3lame'));
   check('concat output last', a[a.length - 1] === 'm.mp3');
   check('concat list content', concatList(['a.mp3', 'b.mp3']) === "file 'a.mp3'\nfile 'b.mp3'\n");
+}
+
+// --- video merge ---
+{
+  check('vmerge: output containers are mp4/mov/mkv', VIDEO_MERGE_OUT_FORMATS.map((f) => f.ext).join(',') === 'mp4,mov,mkv');
+
+  const even = normalizeMergeSize(1920, 1080);
+  check('vmerge: canvas even and capped', even.width % 2 === 0 && even.height % 2 === 0 && Math.max(even.width, even.height) <= 1920);
+  const small = normalizeMergeSize(321, 181);
+  check('vmerge: odd source rounded to even', small.width % 2 === 0 && small.height % 2 === 0);
+  const fallback = normalizeMergeSize(0, 0);
+  check('vmerge: invalid size falls back to 720p', fallback.width === 1280 && fallback.height === 720);
+  const capped = normalizeMergeSize(4000, 2000, 1920);
+  check('vmerge: long side capped', Math.max(capped.width, capped.height) === 1920);
+  const picked = pickMergeCanvas([{ width: 640, height: 480 }, { width: 1920, height: 1080 }, null]);
+  check('vmerge: largest clip sets canvas', picked.width === 1920 && picked.height === 1080);
+  check('vmerge: no sizes falls back to 720p', pickMergeCanvas([]).width === 1280);
+
+  const clip = buildVideoMergeClip({ inName: 'in.webm', outName: 'clip.mp4', width: 1280, height: 720 });
+  check('vmerge: clip maps first video + audio', has(clip, '-map', '0:v:0', '-map', '0:a:0'));
+  check('vmerge: clip letterboxes to shared canvas', clip[clip.indexOf('-vf') + 1].includes('scale=1280:720:force_original_aspect_ratio=decrease') && clip[clip.indexOf('-vf') + 1].includes('pad=1280:720') && clip[clip.indexOf('-vf') + 1].includes('fps=30') && clip[clip.indexOf('-vf') + 1].includes('format=yuv420p'));
+  check('vmerge: clip encodes h264/aac', has(clip, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart'));
+  check('vmerge: clip ends with output', clip[clip.length - 1] === 'clip.mp4');
+
+  const silent = buildVideoMergeClip({ inName: 'in.mp4', outName: 'clip.mp4', withAudio: false });
+  check('vmerge: silent clip adds lavfi anullsrc', has(silent, '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000', '-map', '1:a:0', '-shortest'));
+  check('vmerge: silent clip does not require source audio', !silent.includes('0:a:0'));
+
+  const cat = buildVideoMergeConcat({ outName: 'merged.mp4', outExt: 'mp4' });
+  check('vmerge: concat demuxer copies streams', has(cat, '-f', 'concat', '-safe', '0', '-i', 'list.txt', '-c', 'copy'));
+  check('vmerge: mp4 concat faststart', has(cat, '-movflags', '+faststart') && cat[cat.length - 1] === 'merged.mp4');
+  check('vmerge: mkv concat has no movflags', !buildVideoMergeConcat({ outName: 'merged.mkv', outExt: 'mkv' }).includes('-movflags'));
+
+  check('vmerge: missing audio detected from ffmpeg log', isMissingAudioError("Stream map '0:a:0' matches no streams.") && isMissingAudioError('Output file #0 does not contain any stream'));
+  check('vmerge: unrelated ffmpeg error is not missing audio', !isMissingAudioError('FFmpeg exited with code 1: invalid data found'));
 }
 
 // --- fade / normalize / speed / pitch ---

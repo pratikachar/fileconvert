@@ -42,6 +42,8 @@ const state = {
   audioOutExt: 'mp3',
   videoOutExt: 'mp4',
   vtrimMode: 'video',
+  /** Merge tool: 'auto' picks videos when 2+ real videos exist, else audio. */
+  mergeMode: 'auto',
   /** Chunk splitter: free-form length (no presets), remembered between visits. */
   chunkLen: 30,
   chunkUnit: 's',
@@ -119,12 +121,39 @@ function chunkVideoOut() {
   return state.tool === 'chunk' && hasVideoTrack(activeFile());
 }
 
+/** Merge mode: explicit choice, or auto = videos when at least two qualify. */
+function mergeGroups() {
+  const audio = [];
+  const video = [];
+  for (const f of state.files) {
+    if (f.isImage) continue;
+    if (hasVideoTrack(f)) video.push(f);
+    else audio.push(f);
+  }
+  return { audio, video };
+}
+
+function effectiveMergeMode() {
+  const g = mergeGroups();
+  const videoOk = g.video.length >= 2;
+  const audioOk = g.audio.length >= 2;
+  const want = state.mergeMode;
+  if (want === 'video') return videoOk ? 'video' : (audioOk ? 'audio' : 'video');
+  if (want === 'audio') return audioOk ? 'audio' : (videoOk ? 'video' : 'audio');
+  return videoOk ? 'video' : 'audio';
+}
+
+/** Merging real videos writes a video container via the shared select. */
+function mergeVideoOut() {
+  return state.tool === 'merge' && effectiveMergeMode() === 'video';
+}
+
 /** Tools that always write a video container (so the shared output select
  *  offers containers and the bitrate group is hidden). Change Speed is
  *  adaptive: it writes a container for a real video, audio for an audio file. */
 function isVideoToolOut() {
   if (state.tool === 'vspeed') return hasVideoTrack(activeFile());
-  return vtrimVideoOut() || chunkVideoOut() || ['vmute', 'vrotate', 'vcompress', 'vgif', 'vslideshow', 'vreplace', 'vframes'].includes(state.tool);
+  return vtrimVideoOut() || chunkVideoOut() || mergeVideoOut() || ['vmute', 'vrotate', 'vcompress', 'vgif', 'vslideshow', 'vreplace', 'vframes'].includes(state.tool);
 }
 
 /**
@@ -136,11 +165,13 @@ function updateOutExtOptions() {
   const sel = $('audio-out-ext');
   if (!sel) return;
   const video = isVideoToolOut();
-  const list = video ? ops.VIDEO_OUT_FORMATS : ops.AUDIO_OUT_FORMATS;
+  const mergeVideo = mergeVideoOut();
+  const fullList = video ? ops.VIDEO_OUT_FORMATS : ops.AUDIO_OUT_FORMATS;
+  const list = mergeVideo ? ops.VIDEO_MERGE_OUT_FORMATS : fullList;
   const want = video ? state.videoOutExt : state.audioOutExt;
   const item = activeFile();
   // Default a video output to the source container (the always-safe copy target).
-  const def = !video ? null : state.tool === 'vslideshow' ? 'mp4' : item && item.isVideo ? item.ext : null;
+  const def = !video ? null : state.tool === 'vslideshow' || mergeVideo ? 'mp4' : item && item.isVideo ? item.ext : null;
   const remembered = want && list.some((f) => f.ext === want) ? want : null;
   const value = remembered || (def && list.some((f) => f.ext === def) ? def : list[0].ext);
   sel.innerHTML = list.map((f) => `<option value="${f.ext}">${f.label}</option>`).join('');
@@ -476,6 +507,45 @@ function probeVideoTrack(file) {
   });
 }
 
+/** Frame size of one loaded video, or null when the browser cannot read it. */
+function probeVideoDims(file) {
+  return new Promise((resolve) => {
+    let url = null;
+    let v = null;
+    let done = false;
+    let timer = null;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { if (v) { v.removeAttribute('src'); v.load(); } } catch { /* ignore */ }
+      try { if (url) URL.revokeObjectURL(url); } catch { /* ignore */ }
+      resolve(val);
+    };
+    timer = setTimeout(() => finish(null), 6000);
+    try {
+      url = URL.createObjectURL(file);
+      v = document.createElement('video');
+      v.preload = 'auto';
+      v.muted = true;
+      const check = () => {
+        if (v.videoWidth && v.videoHeight) finish({ width: v.videoWidth, height: v.videoHeight });
+      };
+      v.onloadedmetadata = check;
+      v.onresize = check;
+      v.oncanplay = check;
+      v.onloadeddata = () => {
+        check();
+        if (!done) setTimeout(() => finish(null), 200);
+      };
+      v.onerror = () => finish(null);
+      v.src = url;
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 /** True only when the file really carries a picture track. Audio-only .webm
  *  (the app's own mic recordings) used to be treated as video, which made the
  *  denoise two-pass run map a missing video stream and fail outright. */
@@ -583,11 +653,12 @@ function addFiles(list) {
       live.hasVideo = has;
       renderFileList();
       renderTools();
+      updateOutExtOptions();
       if (state.activeId === live.id) {
-        // Change Speed swaps its output list based on this answer.
-        updateOutExtOptions();
         renderPanel();
         syncVideoPreview(live);
+      } else if (state.tool === 'merge') {
+        renderPanel();
       }
     });
   }
@@ -608,6 +679,7 @@ function addFiles(list) {
     const keep = accepted.length ? state.files.find((f) => f.id === state.files[state.files.length - accepted.length].id) : state.files[0];
     setActive(keep.id);
   } else {
+    updateOutExtOptions();
     renderTools();
     renderPanel();
   }
@@ -683,6 +755,7 @@ function removeFile(id) {
   }
 
   renderFileList();
+  if (state.tool === 'merge') updateOutExtOptions();
   renderTools();
 
   if (!state.files.length) {
@@ -1219,6 +1292,7 @@ async function previewSelection() {
 function renderTools() {
   const item = activeFile();
   const audioCount = state.files.filter((f) => !f.isImage && !hasVideoTrack(f)).length;
+  const videoCount = state.files.filter((f) => hasVideoTrack(f)).length;
   const imageCount = state.files.filter((f) => f.isImage).length;
   const narrow = window.matchMedia && window.matchMedia('(max-width: 640px)').matches;
   const bar = $('audio-toolbar');
@@ -1239,6 +1313,9 @@ function renderTools() {
     } else if (t.needsImages) {
       disabled = imageCount < t.needsImages;
       why = `Load at least ${t.needsImages} images to build a slideshow.`;
+    } else if (t.id === 'merge') {
+      disabled = audioCount < t.needsFiles && videoCount < t.needsFiles;
+      why = 'Load at least 2 audio files or 2 videos to merge them.';
     } else if (t.needsFiles) {
       disabled = audioCount < t.needsFiles;
       why = `Load at least ${t.needsFiles} audio files to merge them.`;
@@ -1402,16 +1479,39 @@ function renderPanel() {
   }
 
   if (t === 'merge') {
-    const audioOnly = state.files.filter((f) => !f.isImage && !hasVideoTrack(f));
-    const videos = state.files.filter((f) => f.isVideo);
+    const mode = effectiveMergeMode();
+    const mergeVideo = mode === 'video';
+    const groups = mergeGroups();
     const images = state.files.filter((f) => f.isImage);
+    const picked = mergeVideo ? groups.video : groups.audio;
+    const outLabel = effectiveOutExt().toUpperCase();
+    const other = mergeVideo ? groups.audio : groups.video;
+    const skip = [];
+    if (other.length) {
+      skip.push(mergeVideo
+        ? `${other.length} audio file${other.length === 1 ? '' : 's'} skipped - switch to Audio to merge them.`
+        : `${other.length} video file${other.length === 1 ? '' : 's'} skipped - switch to Video to join them, or use Extract Audio first.`);
+    }
+    if (images.length) skip.push(`${images.length} image${images.length === 1 ? '' : 's'} skipped - they belong in Slideshow.`);
+    const hint = mergeVideo
+      ? `Joins ${picked.length} video${picked.length === 1 ? '' : 's'} end to end into one ${outLabel} file. Each clip is letterboxed onto one shared canvas at 30 fps (H.264/AAC) so mixed sizes and codecs still join cleanly; clips without sound get a silent track.`
+      : `Merges ${picked.length} audio file${picked.length === 1 ? '' : 's'} into one track, re-encoded to the chosen format so mixed sources still join cleanly.`;
     el.innerHTML = `
+      <label class="control-label">What to merge</label>
+      <div class="seg-row">
+        <button type="button" class="seg-btn${mergeVideo ? '' : ' active'}" data-mmode="audio"${groups.audio.length < 2 ? ' disabled' : ''}>🎵 Merge audio (${groups.audio.length})</button>
+        <button type="button" class="seg-btn${mergeVideo ? ' active' : ''}" data-mmode="video"${groups.video.length < 2 ? ' disabled' : ''}>🎞 Merge video (${groups.video.length})</button>
+      </div>
       <label class="control-label">Merge order (top to bottom)</label>
       ${state.files.map((f, i) => {
           const armed = state.confirm.kind === 'file' && state.confirm.id === f.id;
+          let meta;
+          if (f.isImage) meta = 'image - skipped';
+          else if (mergeVideo) meta = hasVideoTrack(f) ? `video · ${formatBytes(f.size)}` : 'audio - skipped in video merge';
+          else meta = hasVideoTrack(f) ? 'video - skipped in audio merge' : `audio · ${formatBytes(f.size)}`;
           return `<div class="audio-result${armed ? ' armed' : ''}">
           <span class="ar-name">${i + 1}. ${escapeHtml(f.name)}</span>
-          <span class="ar-meta">${hasVideoTrack(f) ? 'video - skipped' : f.isImage ? 'image - skipped' : formatBytes(f.size)}</span>
+          <span class="ar-meta">${meta}</span>
           <span class="ar-actions">
             <button type="button" class="btn-secondary btn-mini" data-mv="up" data-i="${i}"${i === 0 ? ' disabled' : ''}>↑</button>
             <button type="button" class="btn-secondary btn-mini" data-mv="down" data-i="${i}"${i === state.files.length - 1 ? ' disabled' : ''}>↓</button>
@@ -1420,7 +1520,16 @@ function renderPanel() {
           </span>
         </div>`;
         }).join('')}
-      <p class="field-hint">Merges ${audioOnly.length} audio file${audioOnly.length === 1 ? '' : 's'} into one track, re-encoded to the chosen format so mixed sources still join cleanly.${videos.length ? ` Video files (${videos.length}) are skipped - use Extract Audio on them first.` : ''}${images.length ? ` Images (${images.length}) are skipped - they belong in Slideshow.` : ''}</p>`;
+      <p class="field-hint">${hint}${skip.length ? ' ' + skip.join(' ') : ''}</p>`;
+    el.querySelectorAll('[data-mmode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        if (b.disabled) return;
+        state.mergeMode = b.dataset.mmode;
+        updateOutExtOptions();
+        renderTools();
+        renderPanel();
+      });
+    });
     el.querySelectorAll('[data-mv]').forEach((b) => {
       b.addEventListener('click', () => {
         const i = parseInt(b.dataset.i, 10);
@@ -2295,13 +2404,69 @@ async function runTool() {
     }
 
     if (state.tool === 'merge') {
-      const mergeItems = state.files.filter((f) => !f.isImage && !hasVideoTrack(f));
-      const names = mergeItems.map((f, i) => fsName(`m${i}.${f.ext}`));
-      inputs = mergeItems.map((f, i) => ({ name: names[i], file: f.file }));
-      inputs.push({ name: 'list.txt', data: ops.concatList(names) });
-      outName = fsName(`merged.${outExt}`);
-      args = ops.buildConcat({ outName, outExt, bitrate: br });
-      downloadName = `merged-${mergeItems.length}-tracks.${outExt}`;
+      const mergeMode = effectiveMergeMode();
+      if (mergeMode === 'video') {
+        const mergeItems = state.files.filter((f) => hasVideoTrack(f));
+        if (mergeItems.length < 2) { bailRun('Load at least 2 videos with a picture track to merge them.'); return; }
+        const dims = await Promise.all(mergeItems.map((f) => probeVideoDims(f.file)));
+        if (liveRunId !== myRun) return;
+        const canvas = ops.pickMergeCanvas(dims);
+        const clips = [];
+        for (let i = 0; i < mergeItems.length; i++) {
+          if (liveRunId !== myRun) return;
+          const f = mergeItems[i];
+          const sN = fsName(`mv${i}.${f.ext}`);
+          const cN = fsName(`mvn${i}.mp4`);
+          const opts = { inName: sN, outName: cN, width: canvas.width, height: canvas.height, fps: 30, crf: 23 };
+          const stage = (frac, msg) => {
+            bar.style.width = `${Math.max(0, Math.min(100, Math.round(((i + frac) / mergeItems.length) * 82)))}%`;
+            text.textContent = `Normalising clip ${i + 1}/${mergeItems.length}${msg ? ' · ' + msg : ''}`;
+          };
+          let clipRes;
+          try {
+            [clipRes] = await runFFmpeg({
+              args: ops.buildVideoMergeClip({ ...opts, withAudio: true }),
+              inputs: [{ name: sN, file: f.file }],
+              outputs: [{ name: cN, type: 'video/mp4' }],
+              onProgress: stage,
+            });
+          } catch (err) {
+            if (liveRunId !== myRun) return;
+            if (!ops.isMissingAudioError(String((err && err.message) || err))) throw err;
+            text.textContent = `Clip ${i + 1}/${mergeItems.length} has no sound - adding a silent track…`;
+            [clipRes] = await runFFmpeg({
+              args: ops.buildVideoMergeClip({ ...opts, withAudio: false }),
+              inputs: [{ name: sN, file: f.file }],
+              outputs: [{ name: cN, type: 'video/mp4' }],
+              onProgress: stage,
+            });
+          }
+          if (liveRunId !== myRun) return;
+          clips.push({ name: cN, data: clipRes.bytes });
+        }
+        if (liveRunId !== myRun) return;
+        const finalOut = fsName(`merged.${outExt}`);
+        const [finalRes] = await runFFmpeg({
+          args: ops.buildVideoMergeConcat({ listName: 'list.txt', outName: finalOut, outExt }),
+          inputs: [...clips, { name: 'list.txt', data: ops.concatList(clips.map((c) => c.name)) }],
+          outputs: [{ name: finalOut, type: mime }],
+          onProgress: (frac, msg) => {
+            bar.style.width = `${82 + Math.round(frac * 18)}%`;
+            text.textContent = msg || 'Joining videos…';
+          },
+        });
+        precomputedRes = finalRes;
+        downloadName = `merged-${mergeItems.length}-videos.${outExt}`;
+      } else {
+        const mergeItems = state.files.filter((f) => !f.isImage && !hasVideoTrack(f));
+        if (mergeItems.length < 2) { bailRun('Load at least 2 audio files or 2 videos to merge them.'); return; }
+        const names = mergeItems.map((f, i) => fsName(`m${i}.${f.ext}`));
+        inputs = mergeItems.map((f, i) => ({ name: names[i], file: f.file }));
+        inputs.push({ name: 'list.txt', data: ops.concatList(names) });
+        outName = fsName(`merged.${outExt}`);
+        args = ops.buildConcat({ outName, outExt, bitrate: br });
+        downloadName = `merged-${mergeItems.length}-tracks.${outExt}`;
+      }
     } else {
       const inName = fsName(`in.${item.ext}`);
       inputs = [{ name: inName, file: item.file }];

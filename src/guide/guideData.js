@@ -151,7 +151,8 @@ export const GUIDE = Object.freeze([
     features: [
       'Cut clips with start/end times or the waveform selection.',
       'Convert between MP3, WAV, OGG and more.',
-      'Normalise volume, change speed, or merge several files.',
+      'Normalise volume, change speed, or merge audio tracks.',
+      'Merge videos too: join several videos end to end into one MP4/MOV/MKV - each clip is letterboxed onto a shared canvas at 30 fps (H.264/AAC), and clips without sound get a silent track.',
       'Extract the audio track from a video.',
       'Click the waveform to jump, drag the white playhead to scrub, or drag to select a region.',
       'Video files show a built-in video preview player above the waveform.',
@@ -168,6 +169,7 @@ export const GUIDE = Object.freeze([
     fixes: [
       'Long files need more memory - try splitting them into parts.',
       'MP3 encoding adds a small amount of silence/padding at the ends; use WAV for exact cuts.',
+      'Video merge re-encodes each clip once onto a shared canvas (largest clip sets the size, capped at 1920 px), so mixed sizes, orientations and codecs join cleanly; clips with no audio get a silent track automatically.',
     ],
     demos: [],
   },
