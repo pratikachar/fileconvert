@@ -4558,6 +4558,14 @@ html {
   box-shadow: 0 4px 14px rgba(168, 85, 247, 0.3);
 }
 
+/* Talking Photo is hidden from the app for now: the option, its panel and
+   the "use clip as soundtrack" button stay in the code but are not shown. */
+#speech-mode-photo,
+#speech-photo-panel,
+.tts-clip [data-act="photo"] {
+  display: none !important;
+}
+
 .lipsync-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);

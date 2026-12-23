@@ -737,3 +737,10 @@ Five earlier attempts failed and were removed. Root cause found this time, and i
 - **Tests**: `scripts/test-audio-ops.mjs` **254/254** (new checks for canvas normalize/pick, clip filter/codec/silent-audio args, concat copy/faststart, missing-audio error detection, merge output formats); `scripts/test-guide.mjs` 75/75; `npm run build` green (retry if stale Edge locks dist icons).
 - **E2E (headless Edge CDP, 10/10, 0 console errors)**: loaded a 320x240 2.0 s MP4 with audio + a 160x120 1.5 s silent WebM; Merge auto-selected Video mode with MP4/MOV/MKV options; run produced `merged-2-videos.mp4` (browser duration 3.556 s, 320x240); FFprobe confirmed H.264 320x240 + AAC 48 kHz stereo, 105 frames (~30 fps), 3.52 s. Added two WAVs, switched to Audio mode (hint/output options restored), ran audio merge producing `merged-2-tracks.mp3` (audio/mpeg).
 - **Files**: `src/audio/ops.js`, `src/audio/audioTab.js`, `src/guide/guideData.js`, `scripts/test-audio-ops.mjs`.
+
+## HIDE: Talking Photo option hidden from the app UI
+
+- **Request**: Talking Photo quality is poor; hide the option from the app without editing/removing the feature code, then push.
+- **Change**: CSS-only hide in `src/style.css` (`#speech-mode-photo`, `#speech-photo-panel`, `.tts-clip [data-act="photo"] { display: none !important; }`) plus `hidden` class on the `#speech-mode-photo` mode button in `index.html`. Feature code, markup, handlers and models remain intact and can be restored by removing the hide rule.
+- **Verified**: `test-guide` 75/75, `test-notify` 22/22, `test-lipsync` 75/75, `npm run build` green; headless Edge check passed (photo button display none, voice button visible, photo panel display none, voice panel flex, per-clip photo action display none, 0 console errors).
+- **Files**: `src/style.css`, `index.html`.
