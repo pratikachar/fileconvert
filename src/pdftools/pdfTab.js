@@ -85,6 +85,8 @@ const PDF_WM_MAX_SIDE = 1600;
 const PDF_FLATTEN_LONG_SIDE = 2000;
 /** Long side (px) of the largest preview page we ever rasterise. */
 const PDF_PREVIEW_MAX_PX = 2200;
+/** Two-step delete guard: first click arms, second click removes; disarms after timeout. */
+const CONFIRM_TIMEOUT = 5000;
 
 const state = {
   files: [],
@@ -101,6 +103,9 @@ const state = {
   wmFlatten: true,
   /** Inline PDF preview: { token, doc, renderTask, name, page, pages, source }. */
   preview: { token: 0, doc: null, renderTask: null, name: '', page: 1, pages: 0, source: null },
+  /** Two-step delete guard: first click arms, second click removes; disarms after timeout. */
+  confirm: { kind: null, id: null },
+  confirmTimer: null,
 };
 
 function toast(msg) {
@@ -115,6 +120,79 @@ function toast(msg) {
   t.classList.add('show');
   clearTimeout(t._timer);
   t._timer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+/**
+ * Two-step delete guard shared by loaded files and results:
+ * first click arms the button, second click within CONFIRM_TIMEOUT removes.
+ * Disarms after timeout or if the user clicks elsewhere.
+ */
+function armDelete(kind, id = null) {
+  if (state.confirm.kind === kind && state.confirm.id === id) {
+    clearTimeout(state.confirmTimer);
+    state.confirm = { kind: null, id: null };
+    if (kind === 'file') removeFile(id);
+    else if (kind === 'results-all') clearResults();
+    return;
+  }
+  clearTimeout(state.confirmTimer);
+  state.confirm = { kind, id };
+  renderConfirmTargets();
+  state.confirmTimer = setTimeout(() => {
+    state.confirm = { kind: null, id: null };
+    renderConfirmTargets();
+  }, CONFIRM_TIMEOUT);
+}
+
+function cancelArmedDelete() {
+  if (!state.confirm.kind) return;
+  clearTimeout(state.confirmTimer);
+  state.confirm = { kind: null, id: null };
+  renderConfirmTargets();
+}
+
+/** Re-render the file list and results so armed delete buttons show. */
+function renderConfirmTargets() {
+  renderFileList();
+  renderResults();
+  updateClearButtons();
+}
+
+/** Keep the "Clear all results" button armed/label/disabled state in sync. */
+function updateClearButtons() {
+  const btn = $('pdf-clear-results');
+  if (btn) {
+    const armed = state.confirm.kind === 'results-all';
+    btn.classList.toggle('armed', armed);
+    btn.textContent = armed ? '✓ Confirm clear all' : 'Clear all';
+    btn.disabled = !state.results.length;
+    btn.title = armed ? 'Click again to remove every result' : 'Remove all results from the list';
+  }
+}
+
+/** Remove the file at index i from the file list. */
+function removeFile(i) {
+  const [gone] = state.files.splice(i, 1);
+  if (gone) {
+    URL.revokeObjectURL(gone.url);
+    if (state.preview.source && state.preview.source.type === 'file' && state.preview.source.id === gone.id) closePdfPreview();
+  }
+  if (!state.files.length) {
+    $('pdf-workspace').classList.add('hidden');
+    $('pdf-upload-zone').classList.remove('hidden');
+    closePdfPreview();
+  }
+  renderFileList();
+  renderPdfTools();
+  renderPdfPanel();
+}
+
+/** Remove every result from the results list. */
+function clearResults() {
+  if (state.preview.source && state.preview.source.type === 'result') closePdfPreview();
+  for (const r of state.results) URL.revokeObjectURL(r.url);
+  state.results = [];
+  renderResults();
 }
 
 function escapeHtml(s) {
@@ -212,7 +290,15 @@ export function setupPdfTab() {
   if (window.matchMedia) {
     window.matchMedia('(max-width: 640px)').addEventListener('change', () => renderPdfTools());
   }
-  $('pdf-clear-results').addEventListener('click', clearResults);
+  // pointerdown anywhere cancels an armed delete unless the click is on a confirm button itself
+  document.addEventListener('pointerdown', (e) => {
+    if (!state.confirm.kind) return;
+    if (e.target.closest('[data-pdf-mv="rm"], #pdf-clear-results')) return;
+    cancelArmedDelete();
+  });
+  $('pdf-clear-results').addEventListener('click', () => {
+    armDelete('results-all');
+  });
   document.getElementById('tab-btn-pdf').addEventListener('click', () => {
     ensurePdfLib().catch(() => {});
   }, { once: true });
@@ -242,7 +328,7 @@ function renderFileList() {
         ${f.kind === 'pdf' && f.pages != null ? `<button type="button" class="btn-secondary btn-mini" data-pdf-view="${f.id}" title="Preview ${escapeHtml(f.name)}" aria-label="Preview ${escapeHtml(f.name)}">👁</button>` : ''}
         <button type="button" class="btn-secondary btn-mini" data-pdf-mv="up" data-i="${i}"${i === 0 ? ' disabled' : ''} title="Move up">↑</button>
         <button type="button" class="btn-secondary btn-mini" data-pdf-mv="down" data-i="${i}"${i === state.files.length - 1 ? ' disabled' : ''} title="Move down">↓</button>
-        <button type="button" class="btn-secondary btn-mini" data-pdf-mv="rm" data-i="${i}" title="Remove">✕</button>
+        <button type="button" class="btn-secondary btn-mini${state.confirm.kind === 'file' && state.confirm.id === i ? ' armed' : ''}" data-pdf-mv="rm" data-i="${i}" title="${state.confirm.kind === 'file' && state.confirm.id === i ? 'Click again to delete this file from the list' : 'Remove this file from the list'}"${state.confirm.kind === 'file' && state.confirm.id === i ? '' : ''}>${state.confirm.kind === 'file' && state.confirm.id === i ? '✓ Delete' : '✕'}</button>
       </span>
     </div>`).join('')
     : '<p class="audio-empty-note">No files yet.</p>';
@@ -265,11 +351,7 @@ function renderFileList() {
       if (mv === 'up' && i > 0) [state.files[i - 1], state.files[i]] = [state.files[i], state.files[i - 1]];
       else if (mv === 'down' && i < state.files.length - 1) [state.files[i + 1], state.files[i]] = [state.files[i], state.files[i + 1]];
       else if (mv === 'rm') {
-        const [gone] = state.files.splice(i, 1);
-        if (gone) {
-          if (state.preview.source && state.preview.source.type === 'file' && state.preview.source.id === gone.id) closePdfPreview();
-          URL.revokeObjectURL(gone.url);
-        }
+        armDelete('file', i);
       }
       if (!state.files.length) {
         $('pdf-workspace').classList.add('hidden');
@@ -1428,6 +1510,7 @@ function renderResults() {
   const wrap = $('pdf-results');
   if (!state.results.length) {
     wrap.innerHTML = '<p class="audio-empty-note">No results yet.</p>';
+    updateClearButtons();
     return;
   }
   wrap.innerHTML = state.results.map((r) => `
@@ -1464,11 +1547,5 @@ function renderResults() {
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
     });
   });
-}
-
-function clearResults() {
-  if (state.preview.source && state.preview.source.type === 'result') closePdfPreview();
-  for (const r of state.results) URL.revokeObjectURL(r.url);
-  state.results = [];
-  renderResults();
+  updateClearButtons();
 }

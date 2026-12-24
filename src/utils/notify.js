@@ -43,27 +43,43 @@ export function notifyPermission() {
   return Notification.permission;
 }
 
-// --- Taskbar / window title badge ------------------------------------------
-// Some browsers show no badge for web notifications; a ● prefix in the tab
-// title is the fallback "you have a finished task" cue. It clears as soon as
-// the user comes back to the tab.
+// --- Taskbar / window title + PWA badge ------------------------------------
+// Some browsers show no badge for web notifications; a ● prefix in the tab /
+// window title (and the Badging API on installed PWAs) is the fallback "you
+// have a finished task" cue. It clears as soon as the user comes back or
+// interacts with the page.
 
-let baseTitle = null;
+let baseTitle = typeof document !== 'undefined' ? document.title : null;
 let titleBadge = 0;
+let windowFocused = true;
 
-function renderTitleBadge() {
-  if (typeof document === 'undefined') return;
-  if (baseTitle == null) baseTitle = document.title;
-  document.title = titleBadge > 0 ? `● (${titleBadge}) ${baseTitle}` : baseTitle;
+function syncAppBadge(count) {
+  if (typeof navigator === 'undefined') return;
+  try {
+    const call = count > 0
+      ? (typeof navigator.setAppBadge === 'function' ? navigator.setAppBadge(count) : null)
+      : (typeof navigator.clearAppBadge === 'function' ? navigator.clearAppBadge() : null);
+    if (call && typeof call.catch === 'function') call.catch(() => {});
+  } catch {
+    /* Badging API is optional and may reject without an installed PWA */
+  }
 }
 
-/** Add/refresh the unread completion dot in the tab title. */
+function renderTitleBadge() {
+  if (typeof document !== 'undefined') {
+    if (baseTitle == null) baseTitle = document.title;
+    document.title = titleBadge > 0 ? `● (${titleBadge}) ${baseTitle}` : baseTitle;
+  }
+  syncAppBadge(titleBadge);
+}
+
+/** Add/refresh the unread completion dot in the tab title and PWA badge. */
 export function markTitleDone() {
   titleBadge += 1;
   renderTitleBadge();
 }
 
-/** Clear the tab-title dot (e.g. when the user returns to the tab). */
+/** Clear the tab-title dot and PWA badge (e.g. when the user returns). */
 export function clearTitleDone() {
   if (!titleBadge) return;
   titleBadge = 0;
@@ -75,7 +91,16 @@ if (typeof document !== 'undefined') {
     if (!document.hidden) clearTitleDone();
   };
   document.addEventListener('visibilitychange', clearOnReturn);
-  if (typeof window !== 'undefined') window.addEventListener('focus', clearTitleDone);
+  // A click/keypress inside the app acknowledges a focused long-task dot.
+  document.addEventListener('pointerdown', clearTitleDone, true);
+  document.addEventListener('keydown', clearTitleDone, true);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', () => {
+      windowFocused = true;
+      clearTitleDone();
+    });
+    window.addEventListener('blur', () => { windowFocused = false; });
+  }
 }
 
 /** Must be called from a user gesture (button click). */
@@ -113,8 +138,9 @@ export function notifyButtonState() {
 /**
  * Show a completion notification. Fires when the user is away (tab hidden or
  * window unfocused) OR when a task ran long enough (>= `minMs`) that the user
- * may have moved on. The tab-title dot is added whenever the user is away even
- * if Notification permission was never granted.
+ * may have moved on. Every notified completion also adds the ● title counter
+ * and installed-PWA app badge, even if Notification permission was never
+ * granted; they clear on return or on the next click/keypress.
  *
  * @param {string} title
  * @param {string} [body]
@@ -123,11 +149,11 @@ export function notifyButtonState() {
  */
 export function notifyTaskDone(title, body = '', { force = false, tag = 'ffx-task', startedAt = 0, minMs = LONG_TASK_MS } = {}) {
   if (!notifyEnabled()) return false;
-  const away = typeof document !== 'undefined' && (document.hidden || !document.hasFocus());
+  const away = typeof document !== 'undefined' && (document.hidden || !windowFocused || !document.hasFocus());
   const elapsed = startedAt ? (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now()) - startedAt : 0;
   const longTask = elapsed >= minMs;
   if (!force && !away && !longTask) return false;
-  if (away) markTitleDone();
+  markTitleDone();
   if (!notifySupported() || Notification.permission !== 'granted') return false;
   const options = {
     body,

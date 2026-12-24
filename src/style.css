@@ -3632,7 +3632,8 @@ html {
   font-weight: 700;
 }
 
-.audio-results-actions .btn-mini.armed {
+.audio-results-actions .btn-mini.armed,
+.audio-head-row .btn-mini.armed {
   border-color: #ef4444;
   background: rgba(239, 68, 68, 0.2);
   color: #fecaca;

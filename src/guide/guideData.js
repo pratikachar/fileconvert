@@ -27,7 +27,7 @@ export const GUIDE = Object.freeze([
       'Image Studio presets: resize to Shopify-style 2048×2048 WebP, 3000×3000 JPG or custom dimensions with contain / cover / stretch fit and white, black or transparent padding.',
       'Image Studio print tools: tile 2, 4 or 6 copies of your photos onto a 4×6 inch (1800×1200 at 300 DPI) sheet with cut guides, or crop one portrait manually with zoom/pan for a 600×600 passport-style JPG and 4×6 sheet.',
       'Image Studio "Meet Minimum KB": pads a high-quality JPG with valid comment segments until it reaches an upload minimum (it adds no detail or quality).',
-      'Completion alerts: the 🔔 Notify me button in the header turns on desktop notifications for finished long tasks - conversions, Image Studio batches, audio/video tools, speech, PDF tools, OCR, upscaling, background removal and translation. When the tab is in the background, the tab title also shows a ● counter dot until you return.',
+      'Completion alerts: the 🔔 Notify me button in the header turns on desktop notifications for finished long tasks - conversions, Image Studio batches, audio/video tools, speech, PDF tools, OCR, upscaling, background removal and translation. Finished notified tasks show a ● counter in the tab/window title, and installed PWAs also get a small badge dot on the taskbar icon, until you return or click.',
     ],
     howto: [
       'Drop a file into the converter zone (or click to browse).',
@@ -40,7 +40,7 @@ export const GUIDE = Object.freeze([
       'A format is greyed out when the source type cannot be converted to it.',
       'Very large videos use more memory - close other heavy tabs if conversion stalls.',
       'If a download is blocked, allow multiple downloads for this site.',
-      'Completion alerts fire without asking permission when you start a task while the tab is in the background, or automatically when a task runs for more than 5 seconds; grant notification permission once with the header 🔔 button. Browsers without notification support still get the in-app result and the tab-title dot.',
+      'Completion alerts fire without asking permission when you start a task while the tab is in the background, or automatically when a task runs for more than 5 seconds; grant notification permission once with the header 🔔 button. Browsers without notification support still get the in-app result and the ● tab-title/taskbar badge.',
       'HEIC/HEIF photos are decoded locally; the first HEIC file downloads a small on-device decoder once and very large photos are capped at 4096 px on the long side.',
       'Target-KB compression lowers quality first and then dimensions; if a file still cannot fit it is marked "over target" and left unticked as a success.',
       'If the browser cannot decode AVIF, use a current Chrome, Edge, Firefox or Safari. Meet-Minimum-KB padding does not improve quality and strict portals may still reject padded files.',
@@ -158,7 +158,7 @@ export const GUIDE = Object.freeze([
       'Video files show a built-in video preview player above the waveform.',
       'Video and image results can be previewed right in the Results card.',
       'Video Trim cuts exactly to the Start–End range (for example, keeping the last 5 s of an 11 s video produces a 5 s clip) and can copy the selected streams without re-encoding.',
-      'Long audio/video jobs notify you when they finish - enable the header 🔔 button, and the tab title shows a ● dot while you are away.',
+      'Long audio/video jobs notify you when they finish - enable the header 🔔 button, and the tab/window title shows a ● dot plus a PWA taskbar badge until you return.',
       'Clear all loaded files or results in one tap (click twice to confirm).',
     ],
     howto: [
@@ -185,7 +185,7 @@ export const GUIDE = Object.freeze([
       'Auto-detect language from the text.',
       'Match my voice style: record a short sample locally to pick matching pitch and pace settings - it never leaves your device.',
       'Generated clips stay in the Clips list for the tab session, with WAV/MP3 downloads.',
-      'Speech generation notifies you on the desktop when it finishes; the tab title gets a ● dot while the tab is in the background.',
+      'Speech generation notifies you on the desktop when it finishes; the tab/window title gets a ● dot and your PWA icon a badge until you return.',
     ],
     howto: [
       'Type or paste text, pick a language and voice, then choose a style or adjust speed and pitch.',
@@ -246,6 +246,7 @@ export const GUIDE = Object.freeze([
       'Optimize PDF: re-saves a PDF with compressed object streams and only offers the new copy when it is actually smaller - it does not re-encode images or fonts.',
       'PDF → Text: reads digital text layers directly and OCRs scanned pages, then copies or downloads the text.',
       'Text output can also be sent to Voice with "Speak this".',
+      'Deleting a loaded file or pressing Clear all on results asks for a second click to confirm (click elsewhere or wait 5 seconds to cancel), so files are not lost by accident.',
     ],
 
     howto: [

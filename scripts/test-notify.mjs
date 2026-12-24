@@ -12,6 +12,7 @@ function check(name, cond, extra = '') {
 
 const store = new Map();
 const notes = [];
+const badges = [];
 const docListeners = {};
 const winListeners = {};
 const fakeDocument = {
@@ -32,7 +33,13 @@ globalThis.document = fakeDocument;
 globalThis.window = fakeWindow;
 globalThis.Notification = MockNotification;
 fakeWindow.Notification = MockNotification;
-Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+Object.defineProperty(globalThis, 'navigator', {
+  value: {
+    setAppBadge: async (n) => { badges.push({ type: 'set', n }); },
+    clearAppBadge: async () => { badges.push({ type: 'clear' }); },
+  },
+  configurable: true,
+});
 globalThis.localStorage = {
   getItem: (k) => (store.has(k) ? store.get(k) : null),
   setItem: (k, v) => { store.set(k, String(v)); },
@@ -52,33 +59,50 @@ check('notify: default permission reported', notify.notifyPermission() === 'gran
 notify.notifyTaskDone('Short task', 'quick', { startedAt: performance.now() });
 check('notify: focused short task stays silent', notes.length === 0 && fakeDocument.title === baseTitle);
 
-// Focused + long task (>= 5s): notification fires, no title dot needed.
+// Focused + long task (>= 5s): notification fires and the title/PWA badge mark it.
 const longStart = performance.now() - (notify.LONG_TASK_MS + 50);
 notify.notifyTaskDone('Long task', 'took a while', { startedAt: longStart });
 check('notify: focused long task notifies', notes.length === 1 && notes[0].title === 'Long task');
-check('notify: focused long task keeps title', fakeDocument.title === baseTitle);
+check('notify: focused long task adds title dot', fakeDocument.title === `● (1) ${baseTitle}`, fakeDocument.title);
+check('notify: focused long task sets PWA badge', badges.length === 1 && badges[0].type === 'set' && badges[0].n === 1, JSON.stringify(badges));
 check('notify: icon and tag passed', notes[0].opts.icon === '/icons/icon-192.png' && notes[0].opts.tag === 'ffx-task');
+docListeners.pointerdown.forEach((fn) => fn());
+check('notify: interaction clears title dot', fakeDocument.title === baseTitle, fakeDocument.title);
+check('notify: interaction clears PWA badge', badges.length === 2 && badges[1].type === 'clear', JSON.stringify(badges));
+docListeners.keydown.forEach((fn) => fn());
 
 // Away (hidden tab): title dot appears even for a zero-length task, then clears on return.
 fakeDocument.hidden = true;
 notify.notifyTaskDone('Background task', 'done');
 check('notify: away notifies immediately', notes.length === 2 && notes[1].title === 'Background task');
 check('notify: away sets title dot counter', fakeDocument.title === `● (1) ${baseTitle}`, fakeDocument.title);
+check('notify: away sets PWA badge', badges.at(-1).type === 'set' && badges.at(-1).n === 1, JSON.stringify(badges.at(-1)));
 check('notify: visibility handler registered', (docListeners.visibilitychange || []).length >= 1);
 check('notify: focus handler registered', (winListeners.focus || []).length >= 1);
+check('notify: blur handler registered', (winListeners.blur || []).length >= 1);
 
 fakeDocument.hidden = false;
 docListeners.visibilitychange.forEach((fn) => fn());
 check('notify: returning clears title dot', fakeDocument.title === baseTitle, fakeDocument.title);
+check('notify: returning clears PWA badge', badges.at(-1).type === 'clear', JSON.stringify(badges.at(-1)));
 
 // Away again accumulates while hidden, focus clears it.
 fakeDocument.hidden = true;
 notify.notifyTaskDone('Second', '');
 notify.notifyTaskDone('Third', '');
 check('notify: unread counter accumulates', fakeDocument.title === `● (2) ${baseTitle}`, fakeDocument.title);
+check('notify: badge mirrors counter', badges.at(-1).type === 'set' && badges.at(-1).n === 2, JSON.stringify(badges.at(-1)));
 fakeDocument.hidden = false;
 winListeners.focus.forEach((fn) => fn());
 check('notify: window focus clears title dot', fakeDocument.title === baseTitle, fakeDocument.title);
+check('notify: window focus clears PWA badge', badges.at(-1).type === 'clear', JSON.stringify(badges.at(-1)));
+
+// Window blur counts as away even while the document reports itself visible.
+winListeners.blur.forEach((fn) => fn());
+notify.notifyTaskDone('Blurred task', '');
+check('notify: window blur counts as away', fakeDocument.title === `● (1) ${baseTitle}`, fakeDocument.title);
+winListeners.focus.forEach((fn) => fn());
+check('notify: refocus clears blurred-task dot', fakeDocument.title === baseTitle, fakeDocument.title);
 
 // Away without Notification permission still marks the title dot.
 MockNotification.permission = 'denied';
