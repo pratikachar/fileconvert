@@ -1385,7 +1385,14 @@
             <div class="controls-card">
               <div class="audio-head-row">
                 <h3 class="controls-title">📦 Results</h3>
-                <button id="pdf-clear-results" class="btn-secondary btn-mini">Clear all</button>
+                <div class="audio-results-actions">
+                  <label class="audio-select-all" for="pdf-select-all">
+                    <input type="checkbox" id="pdf-select-all" disabled /> Select all
+                  </label>
+                  <button id="pdf-zip" class="btn-secondary btn-mini" type="button" disabled
+                    title="Tick results to zip just those, or leave none ticked to zip every result">⬇ ZIP all</button>
+                  <button id="pdf-clear-results" class="btn-secondary btn-mini" type="button">Clear all</button>
+                </div>
               </div>
               <div id="pdf-results" class="audio-results"></div>
             </div>

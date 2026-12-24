@@ -246,7 +246,8 @@ export const GUIDE = Object.freeze([
       'Optimize PDF: re-saves a PDF with compressed object streams and only offers the new copy when it is actually smaller - it does not re-encode images or fonts.',
       'PDF → Text: reads digital text layers directly and OCRs scanned pages, then copies or downloads the text.',
       'Text output can also be sent to Voice with "Speak this".',
-      'Deleting a loaded file or pressing Clear all on results asks for a second click to confirm (click elsewhere or wait 5 seconds to cancel), so files are not lost by accident.',
+      'Deleting a loaded file, deleting one result or pressing Clear all asks for a second click to confirm (click elsewhere or wait 5 seconds to cancel), so files are not lost by accident.',
+      'Results ZIP: tick one or more result checkboxes and press ZIP selected, or leave none ticked and press ZIP all to download every result as a single ZIP (duplicate names are kept with numbered suffixes).',
     ],
 
     howto: [

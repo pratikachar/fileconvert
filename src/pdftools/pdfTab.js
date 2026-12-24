@@ -94,6 +94,8 @@ const state = {
   resSeq: 0,
   tool: 'merge',
   results: [],
+  /** Result ids ticked for the ZIP download. */
+  selected: new Set(),
   /** Remembered watermark settings, so switching tools never loses them. */
   wm: { ...WM_DEFAULTS },
   wmPages: 'all',
@@ -132,6 +134,7 @@ function armDelete(kind, id = null) {
     clearTimeout(state.confirmTimer);
     state.confirm = { kind: null, id: null };
     if (kind === 'file') removeFile(id);
+    else if (kind === 'result') removeResult(id);
     else if (kind === 'results-all') clearResults();
     return;
   }
@@ -187,11 +190,23 @@ function removeFile(i) {
   renderPdfPanel();
 }
 
+/** Remove one result by id (with its URL and selection). */
+function removeResult(id) {
+  const idx = state.results.findIndex((r) => r.id === id);
+  if (idx === -1) return;
+  const [gone] = state.results.splice(idx, 1);
+  if (gone) URL.revokeObjectURL(gone.url);
+  state.selected.delete(id);
+  if (state.preview.source && state.preview.source.type === 'result' && state.preview.source.id === id) closePdfPreview();
+  renderResults();
+}
+
 /** Remove every result from the results list. */
 function clearResults() {
   if (state.preview.source && state.preview.source.type === 'result') closePdfPreview();
   for (const r of state.results) URL.revokeObjectURL(r.url);
   state.results = [];
+  state.selected.clear();
   renderResults();
 }
 
@@ -293,18 +308,32 @@ export function setupPdfTab() {
   // pointerdown anywhere cancels an armed delete unless the click is on a confirm button itself
   document.addEventListener('pointerdown', (e) => {
     if (!state.confirm.kind) return;
-    if (e.target.closest('[data-pdf-mv="rm"], #pdf-clear-results')) return;
+    if (e.target.closest('[data-pdf-mv="rm"], [data-pdf-rremove], #pdf-clear-results')) return;
     cancelArmedDelete();
   });
   $('pdf-clear-results').addEventListener('click', () => {
     armDelete('results-all');
   });
+  $('pdf-select-all').addEventListener('change', () => {
+    if ($('pdf-select-all').checked) state.results.forEach((r) => state.selected.add(r.id));
+    else state.selected.clear();
+    renderResults();
+  });
+  $('pdf-zip').addEventListener('click', zipSelectedResults);
   document.getElementById('tab-btn-pdf').addEventListener('click', () => {
     ensurePdfLib().catch(() => {});
   }, { once: true });
   setupPdfPreview();
   window.__pdfAddFiles = addFiles;
-  window.__pdfResults = () => state.results.map((r) => ({ name: r.name, size: r.size, url: r.url }));
+  window.__pdfResults = () => state.results.map((r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, url: r.url }));
+  window.__pdfSelected = () => Array.from(state.selected);
+  // Build (but do not download) a chosen ZIP so checks can read the entries.
+  window.__pdfZip = (ids) => {
+    const picked = Array.isArray(ids)
+      ? state.results.filter((r) => ids.includes(r.id))
+      : (state.selected.size ? state.results.filter((r) => state.selected.has(r.id)) : state.results.slice());
+    return buildZipBlob(picked);
+  };
   window.__pdfPreview = () => ({
     visible: !$('pdf-preview-card').classList.contains('hidden'),
     name: state.preview.name,
@@ -1511,18 +1540,35 @@ function renderResults() {
   if (!state.results.length) {
     wrap.innerHTML = '<p class="audio-empty-note">No results yet.</p>';
     updateClearButtons();
+    updateZipBar();
     return;
   }
-  wrap.innerHTML = state.results.map((r) => `
-    <div class="audio-result">
+  wrap.innerHTML = state.results.map((r) => {
+    const armed = state.confirm.kind === 'result' && state.confirm.id === r.id;
+    const checked = state.selected.has(r.id);
+    return `
+    <div class="audio-result${armed ? ' armed' : ''}">
+      <input type="checkbox" class="ar-check" data-pdf-rcheck="${r.id}"${checked ? ' checked' : ''}
+        aria-label="Select ${escapeHtml(r.name)} for the ZIP" />
       <span class="af-icon">${/^text\//.test(r.mime) ? '📝' : '📄'}</span>
       <span class="ar-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
       <span class="ar-meta">${formatBytes(r.size)}</span>
       <span class="ar-actions">
         ${r.mime === 'application/pdf' ? `<button type="button" class="btn-secondary btn-mini" data-pdf-rview="${r.id}" title="Preview ${escapeHtml(r.name)}" aria-label="Preview ${escapeHtml(r.name)}">👁</button>` : ''}
         <button type="button" class="btn-primary btn-mini" data-pdf-dl="${r.id}" title="Download ${escapeHtml(r.name)}" aria-label="Download ${escapeHtml(r.name)}">⬇</button>
+        <button type="button" class="btn-secondary btn-mini${armed ? ' armed' : ''}" data-pdf-rremove="${r.id}"
+          title="${armed ? 'Click again to delete this result' : 'Delete this result'}" aria-label="Delete ${escapeHtml(r.name)}">${armed ? '✓ Delete' : '✕'}</button>
       </span>
-    </div>`).join('');
+    </div>`;
+  }).join('');
+  wrap.querySelectorAll('[data-pdf-rcheck]').forEach((b) => {
+    b.addEventListener('change', () => {
+      const id = +b.dataset.pdfRcheck;
+      if (b.checked) state.selected.add(id);
+      else state.selected.delete(id);
+      updateZipBar();
+    });
+  });
   wrap.querySelectorAll('[data-pdf-rview]').forEach((b) => {
     b.addEventListener('click', async () => {
       const r = state.results.find((x) => x.id === +b.dataset.pdfRview);
@@ -1547,5 +1593,83 @@ function renderResults() {
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
     });
   });
+  wrap.querySelectorAll('[data-pdf-rremove]').forEach((b) => {
+    b.addEventListener('click', () => armDelete('result', +b.dataset.pdfRremove));
+  });
   updateClearButtons();
+  updateZipBar();
+}
+
+/** Keep the header's Select all / ZIP controls in sync with the selection. */
+function updateZipBar() {
+  const zipBtn = $('pdf-zip');
+  const all = $('pdf-select-all');
+  const n = state.results.filter((r) => state.selected.has(r.id)).length;
+  if (zipBtn) {
+    zipBtn.disabled = !state.results.length;
+    zipBtn.textContent = n ? `⬇ ZIP selected (${n})` : '⬇ ZIP all';
+    zipBtn.title = n
+      ? `Download the ${n} ticked result${n === 1 ? '' : 's'} as one ZIP`
+      : 'Download every result as one ZIP (tick files to zip only those)';
+  }
+  if (all) {
+    all.checked = state.results.length > 0 && n === state.results.length;
+    all.indeterminate = n > 0 && n < state.results.length;
+    all.disabled = !state.results.length;
+  }
+}
+
+/** Two results can share a name after several runs - keep every entry in the zip. */
+function uniqueZipNames(list) {
+  const used = new Set();
+  return list.map((r) => {
+    let name = r.name;
+    if (used.has(name)) {
+      const dot = name.lastIndexOf('.');
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const ext = dot > 0 ? name.slice(dot) : '';
+      let n = 2;
+      while (used.has(`${stem} (${n})${ext}`)) n++;
+      name = `${stem} (${n})${ext}`;
+    }
+    used.add(name);
+    return { name, blob: r.blob };
+  });
+}
+
+async function buildZipBlob(list) {
+  const zip = new JSZip();
+  // PDFs and text are already compact; STORE avoids slow recompression.
+  uniqueZipNames(list).forEach((f) => zip.file(f.name, f.blob));
+  return zip.generateAsync({ type: 'blob', compression: 'STORE' });
+}
+
+async function zipSelectedResults() {
+  const ticked = state.results.filter((r) => state.selected.has(r.id));
+  const picked = ticked.length ? ticked : state.results.slice();
+  if (!picked.length) return;
+  const total = picked.reduce((n, r) => n + r.size, 0);
+  if (total > 600 * 1024 * 1024) {
+    toast('That selection is over 600 MB - download those files individually.');
+    return;
+  }
+  const btn = $('pdf-zip');
+  btn.disabled = true;
+  btn.textContent = 'Zipping…';
+  try {
+    const blob = await buildZipBlob(picked);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fileforge-pdf-${picked.length}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`Zipped ${picked.length} file${picked.length === 1 ? '' : 's'}.`);
+  } catch (err) {
+    toast('Could not build the ZIP: ' + ((err && err.message) || err));
+  } finally {
+    updateZipBar();
+  }
 }
